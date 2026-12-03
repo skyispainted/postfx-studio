@@ -1,0 +1,72 @@
+:root {
+  --bg: #16181d; --panel: #1e2128; --line: #2d313a; --text: #d8dbe2; --muted: #8a909c;
+  --accent: #e0b04a; --sel: #2b3445;
+  font: 13px/1.45 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+body { display: flex; flex-direction: column; }
+button, select, input { font: inherit; color: var(--text); background: #262a33; border: 1px solid var(--line); border-radius: 4px; }
+button { padding: 3px 10px; cursor: pointer; }
+button:hover { border-color: #4a5060; }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: #3b3220; border-color: var(--accent); color: #ffe4a6; }
+select, input[type=number], input[type=text] { padding: 2px 4px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.mono { font-family: Consolas, monospace; }
+.dirty { color: var(--accent); }
+
+#top { display: flex; align-items: center; gap: 18px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+#top .brand { font-weight: bold; color: var(--accent); }
+#top .group { display: flex; align-items: center; gap: 6px; }
+#top .right { margin-left: auto; }
+#presetSel { min-width: 140px; }
+
+main { flex: 1; display: flex; min-height: 0; }
+#left { width: 340px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 8px 10px 30px; }
+.panel-title { font-weight: bold; margin: 8px 0 6px; }
+
+#layerList { list-style: none; margin: 0; padding: 0; }
+#layerList li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; user-select: none; }
+#layerList li:hover { background: #242833; }
+#layerList li.sel { background: var(--sel); border-color: #3d4a63; }
+#layerList li.off .lname { color: var(--muted); text-decoration: line-through; }
+#layerList li.drag-over { border-top: 2px solid var(--accent); }
+#layerList li.settings { border-bottom: 1px dashed var(--line); margin-bottom: 4px; }
+#layerList .grip { color: #59606e; cursor: grab; }
+#layerList .lname { flex: 1; }
+#layerList .ltype { color: var(--muted); font-size: 12px; }
+#layerList .del { padding: 0 6px; border: none; background: none; color: #a06060; }
+.add-row { display: flex; gap: 6px; margin: 8px 0 4px; }
+.add-row select { flex: 1; }
+
+#params .row { display: grid; grid-template-columns: 92px 1fr 64px; align-items: center; gap: 6px; margin: 5px 0; }
+#params .row label { color: #b8bcc6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#params .row input[type=range] { width: 100%; }
+#params .row input[type=number] { width: 64px; }
+#params .row.wide { grid-template-columns: 92px 1fr; }
+#params .row .colorbox { display: flex; gap: 4px; align-items: center; }
+#params .row .colorbox input[type=color] { width: 36px; height: 24px; padding: 0; }
+#params .help { grid-column: 2 / -1; color: var(--muted); font-size: 11px; margin-top: -4px; }
+#params .reset { font-size: 11px; padding: 0 4px; }
+
+#stage { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#viewport { flex: 1; position: relative; overflow: auto; display: grid; place-items: center; }
+#bgLayer { position: absolute; inset: 0; }
+#view { position: relative; image-rendering: pixelated; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+#view.smooth { image-rendering: auto; }
+#viewport.drop #bgLayer { outline: 3px dashed var(--accent); outline-offset: -8px; }
+#hint { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+.bg-navy { background: #0a0e1e; }
+.bg-black { background: #000; }
+.bg-light { background: #eceae4; }
+.bg-checker { background: #9a9a9a repeating-conic-gradient(#c8c8c8 0 25%, #9a9a9a 0 50%) 0 0 / 16px 16px; }
+.bg-image { background-color: #000; background-size: cover; background-position: center; }
+
+#transport { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+#frameSlider { flex: 1; min-width: 160px; }
+#fps { width: 52px; }
+#btnCompare.on { background: #3a2a2a; border-color: #c06060; }
+#status { min-width: 160px; }
