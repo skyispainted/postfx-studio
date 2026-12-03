@@ -549,8 +549,15 @@ function updateTimelinePlayhead() {
   if (!ph || !state.seq) return;
   const scroll = $("tlScroll");
   const n = state.seq.n;
-  const width = Math.max(1, scroll.clientWidth - 120);
-  ph.style.left = (120 + (n <= 1 ? 0 : state.cur / (n - 1) * width)) + "px";
+  const lane = $("tlRows").querySelector(".tl-lane");
+  if (lane) {
+    const sr = scroll.getBoundingClientRect();
+    const r = lane.getBoundingClientRect();
+    ph.style.left = (r.left - sr.left + (n <= 1 ? 0 : state.cur / (n - 1) * r.width)) + "px";
+  } else {
+    const width = Math.max(1, scroll.clientWidth - 134);
+    ph.style.left = (120 + (n <= 1 ? 0 : state.cur / (n - 1) * width)) + "px";
+  }
   ph.style.height = Math.max($("tlRows").scrollHeight + 20, 40) + "px";
 }
 
@@ -735,6 +742,7 @@ function bump() {
   state.json = JSON.stringify(state.preset);
   state.inflight.clear();
   pump();
+  progress();
 }
 
 // ---- scheduling & preview -------------------------------------------------------
@@ -797,8 +805,11 @@ function pump() {
 
 function progress() {
   const seq = state.seq;
-  if (!seq || state.exporting) return;
+  if (!seq) return;
   const ok = state.frames.filter((f) => f && f.ver === state.ver).length;
+  if (state.mode === "fx" && ok < seq.n && !state.lastError) Activity.set("render", `渲染特效预览 ${ok}/${seq.n}`, ok / seq.n);
+  else Activity.done("render");
+  if (state.exporting) return;
   if (ok === seq.n) state.lastError = "";
   if (state.lastError) return;
   setStatus(ok === seq.n ? `就绪 · ${seq.n} 帧 · 约 ${state.msAvg.toFixed(0)} ms/帧`
@@ -861,6 +872,7 @@ function applyPaneSizes() {
   const th = Math.max(80, Math.min(maxH, Number(prefs.timelineHeight) || 188));
   tl.style.height = th + "px";
   updateTimelinePlayhead();
+  refreshScrollbars();
 }
 
 function wireSplitters() {
@@ -920,8 +932,10 @@ function setCompare(on) {
 
 async function loadSeq(seq) {
   if (!seq.names.length) { setStatus("这个文件夹里没有序列帧 PNG", true); return; }
+  if (state.exporting) { setStatus(`正在${state.exporting}，完成后再打开新序列`, true); return; }
   state.dirtyVideo = false;
   setStatus(`载入 ${seq.names.length} 帧…`);
+  Activity.set("load", `载入 ${seq.name} · ${seq.names.length} 帧`, null, { prio: 5 });
   seq.ver = ++state.seqCounter;
   try {
     const info = await pool.load(seq);
@@ -929,6 +943,8 @@ async function loadSeq(seq) {
   } catch (e) {
     setStatus("载入失败: " + e.message, true);
     return;
+  } finally {
+    Activity.done("load");
   }
   state.frames = [];
   state.src = [];
@@ -944,7 +960,7 @@ async function loadSeq(seq) {
   $("frameSlider").max = state.seq.n - 1;
   if (seq.fps) $("fps").value = Math.round(seq.fps * 100) / 100;
   updateSeqInfo();
-  $("btnMatte").disabled = false;
+  updateTabs();
   applyView();
   renderTimeline();
   if (state.selected === "__preset") renderParams();
@@ -992,12 +1008,15 @@ function collect(kind, extra, label) {
         kind, i, ...extra,
         done: (d) => {
           out[i] = d.buf;
-          setStatus(`${label} ${++done}/${seq.n}`);
-          if (done === seq.n) resolve(out);
+          done++;
+          Activity.set("job", `${label} ${done}/${seq.n}`, done / seq.n, { prio: 10 });
+          setStatus(`${label} ${done}/${seq.n}`);
+          if (done === seq.n) { Activity.done("job"); resolve(out); }
         },
-        fail: (err) => { state.urgentQ.length = 0; reject(err); },
+        fail: (err) => { state.urgentQ.length = 0; Activity.done("job"); reject(err); },
       });
     }
+    Activity.set("job", `${label} 0/${seq.n}`, 0, { prio: 10 });
     pump();
   });
 }
@@ -1020,7 +1039,12 @@ async function saveSet(dirName, files) {
     }
   }
   if (target) {
-    for (const f of files) await writeFile(target, f.name, f.data);
+    let k = 0;
+    for (const f of files) {
+      Activity.set("write", `写入 ${dirName}/ ${++k}/${files.length}`, k / files.length, { prio: 10 });
+      await writeFile(target, f.name, f.data);
+    }
+    Activity.done("write");
     setStatus(`已导出 ${files.length} 个文件 → ${seq.name}/${dirName}/`);
   } else {
     download(`${safeName(seq.name)}_${dirName}.zip`, makeZip(files.map((f) => ({ name: `${dirName}/${f.name}`, data: f.data }))));
@@ -1029,18 +1053,18 @@ async function saveSet(dirName, files) {
   return true;
 }
 
-function setBusy(b) {
-  state.exporting = b;
-  for (const id of ["btnExport", "btnMatte", "btnOpen", "btnVideo"]) $(id).disabled = b || (id === "btnMatte" && !state.seq);
-  document.body.classList.toggle("busy", b);
+// Long jobs (export, apply matte) run in the background; the page stays
+// usable.  `what` names the job so a second request can say what is running.
+function setBusy(what) {
+  state.exporting = what || false;
 }
 
 async function exportFrames() {
   const seq = state.seq;
   if (!seq) { setStatus("先打开一个序列", true); return; }
-  if (state.exporting) return;
+  if (state.exporting) { setStatus(`正在${state.exporting}，请稍候`, true); return; }
   const dirName = "postfx_" + safeName(state.preset.name);
-  setBusy(true);
+  setBusy("导出特效帧");
   try {
     const bufs = await collect("png", { ver: "export" + Date.now(), json: JSON.stringify(state.preset) }, "导出");
     const files = seq.names.map((n, i) => ({ name: n, data: new Uint8Array(bufs[i]) }));
@@ -1081,6 +1105,12 @@ function wire() {
     usePreset(e.target.value);
   };
   $("btnPresetSettings").onclick = () => select("__preset");
+  $("btnPresetMore").onclick = () => {
+    const box = $("presetMore");
+    box.hidden = !box.hidden;
+    $("btnPresetMore").setAttribute("aria-expanded", box.hidden ? "false" : "true");
+    refreshScrollbars();
+  };
   $("btnSave").onclick = () => savePreset(false);
   $("btnSaveAs").onclick = () => savePreset(true);
   $("btnDelete").onclick = () => {
@@ -1116,7 +1146,7 @@ function wire() {
     try { await connectPresetDir(await window.showDirectoryPicker({ id: "postfx-presets", mode: "readwrite" }), true); }
     catch (e) { if (e.name !== "AbortError") setStatus(e.message, true); }
   };
-  $("btnExport").onclick = exportFrames;
+  $("btnExport").onclick = () => (state.mode === "matte" ? exportMatte() : exportFrames());
   $("viewport").addEventListener("wheel", (e) => {
     if (!state.seq) return;
     e.preventDefault();
@@ -1181,8 +1211,12 @@ async function main() {
   $("bg").value = prefs.bg || "navy";
   $("fps").value = prefs.fps || "15";
   const n = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+  overlayScroll($("left"));
+  overlayScroll($("tlScroll"));
+  Activity.set("init", "启动渲染引擎…", null, { prio: 5 });
   pool = new Pool(n);
   const init = await pool.init();
+  Activity.done("init");
   state.layerTypes = init.layerTypes;
   state.builtins = init.builtins;
   const groups = new Map();
@@ -1197,6 +1231,7 @@ async function main() {
   wireSplitters();
   applyPaneSizes();
   applyView();
+  setMode("fx");
   const key = prefs.preset && presetByKey(prefs.preset) ? prefs.preset : "b:档位4";
   usePreset(key);
   setStatus(`引擎就绪（${n} 个 worker）`);

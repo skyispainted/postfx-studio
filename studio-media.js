@@ -108,9 +108,11 @@ async function probeVideo(file) {
 let vctx = null; // { file, info, busy, cancel }
 
 async function openVideo(file) {
-  if (state.exporting || (vctx && vctx.busy)) return;
+  if (vctx && vctx.busy) { setStatus("正在导入另一个视频，完成或取消后再试", true); return; }
+  if (state.exporting) { setStatus(`正在${state.exporting}，完成后再导入视频`, true); return; }
   if (state.dirtyVideo && !confirm("当前视频序列还没导出，换一个视频会丢掉它，继续？")) return;
   setStatus(`读取视频信息：${file.name}…`);
+  Activity.set("probe", `读取视频信息：${file.name}`, null, { prio: 5 });
   let info;
   try {
     info = await probeVideo(file);
@@ -118,6 +120,8 @@ async function openVideo(file) {
     setStatus(e.message, true);
     alert(e.message);
     return;
+  } finally {
+    Activity.done("probe");
   }
   if (vctx) vctx.info.dispose();
   vctx = { file, info, busy: false, cancel: false };
@@ -137,7 +141,6 @@ async function openVideo(file) {
       `${info.w}×${info.h} · ${fmtNum(info.duration)} 秒 · ` +
       (srcFps ? `约 ${fmtNum(srcFps, 3)} fps · 共约 ${total} 帧` : "帧率未知") +
       ` · ${fmtBytes(file.size)}` }));
-  $("vProgress").hidden = true;
   $("vGo").disabled = false;
   updateVideoPlan();
   $("videoDlg").showModal();
@@ -230,12 +233,15 @@ async function runVideoImport() {
   if (vctx.severe && !confirm("当前设置有红色警告，仍然导入？")) return;
   Object.assign(prefs, { vFps: num("vFps"), vMax: num("vMax"), vScale: num("vScale"), vMatte: $("vMatte").checked });
   savePrefs();
-  vctx.busy = true;
-  vctx.cancel = false;
-  $("vGo").disabled = true;
-  $("vProgress").hidden = false;
-  for (const id of ["vStart", "vEnd", "vFps", "vMax", "vScale", "vWidth"]) $(id).disabled = true;
-  const { v } = vctx.info;
+  const job = vctx;
+  job.busy = true;
+  job.cancel = false;
+  const wantMatte = $("vMatte").checked;
+  // the dialog only collects options: decoding runs in the background and
+  // reports through the activity indicator, so the page stays usable
+  $("videoDlg").close();
+  const cancel = () => { job.cancel = true; };
+  const { v } = job.info;
   const canvasV = document.createElement("canvas");
   canvasV.width = P.w;
   canvasV.height = P.h;
@@ -243,42 +249,42 @@ async function runVideoImport() {
   cx.imageSmoothingEnabled = true;
   cx.imageSmoothingQuality = "high";
   // land in the middle of a source frame, never on its boundary
-  const half = vctx.info.fps ? 0.5 / vctx.info.fps : 0.001;
+  const half = job.info.fps ? 0.5 / job.info.fps : 0.001;
   const digits = Math.max(4, String(P.n).length);
   const frames = [];
   const names = [];
   const t0 = performance.now();
+  const name = job.file.name;
   try {
     for (let i = 0; i < P.n; i++) {
-      if (vctx.cancel) throw new Error("已取消导入");
-      const t = Math.min(P.start + i / P.fps + half, vctx.info.duration - 1e-3);
+      if (job.cancel) throw new Error("已取消导入");
+      const t = Math.min(P.start + i / P.fps + half, job.info.duration - 1e-3);
       await seekTo(v, t);
       cx.clearRect(0, 0, P.w, P.h);
       cx.drawImage(v, 0, 0, P.w, P.h);
       frames.push(cx.getImageData(0, 0, P.w, P.h).data.buffer);
       names.push(`asset_${String(i + 1).padStart(digits, "0")}.png`);
-      $("vBar").value = (i + 1) / P.n;
       const left = (performance.now() - t0) / (i + 1) * (P.n - i - 1) / 1000;
-      $("vProgText").textContent = `${i + 1}/${P.n} · 剩余约 ${Math.ceil(left)} 秒`;
+      Activity.set("video", `导入视频 ${name} · ${i + 1}/${P.n} 帧 · 剩余约 ${Math.ceil(left)} 秒`, (i + 1) / P.n,
+        { prio: 8, cancel });
     }
-    $("vProgText").textContent = "载入引擎…";
-    const stem = vctx.file.name.replace(/\.[^.]+$/, "");
-    const wantMatte = $("vMatte").checked;
-    $("videoDlg").close();
+    Activity.done("video");
+    if (job.cancel) throw new Error("已取消导入");
+    const stem = name.replace(/\.[^.]+$/, "");
     await loadSeq({ name: stem, dir: null, raw: true, video: true, w: P.w, h: P.h, names, frames, fps: P.fps });
-    if (state.seq) state.seq.frames = null; // the workers hold them now
-    state.dirtyVideo = true;
-    if (wantMatte && state.seq) setMode("matte");
+    if (state.seq && state.seq.name === stem) {
+      state.seq.frames = null; // the workers hold them now
+      state.dirtyVideo = true;
+      setStatus(`已导入 ${P.n} 帧 ${P.w}×${P.h}`);
+      if (wantMatte) setMode("matte");
+    }
   } catch (e) {
     setStatus("视频导入失败: " + e.message, !/取消/.test(e.message));
-    if ($("videoDlg").open) {
-      $("vProgText").textContent = e.message;
-    }
   } finally {
-    vctx.busy = false;
-    for (const id of ["vStart", "vEnd", "vFps", "vMax", "vScale", "vWidth"]) $(id).disabled = false;
-    $("vGo").disabled = false;
-    if (!$("videoDlg").open) { vctx.info.dispose(); vctx = null; }
+    Activity.done("video");
+    job.busy = false;
+    job.info.dispose();
+    if (vctx === job) vctx = null;
   }
 }
 
@@ -299,13 +305,7 @@ function wireVideoDialog() {
     });
   }
   $("vGo").onclick = runVideoImport;
-  $("vCancel").onclick = () => {
-    if (vctx && vctx.busy) { vctx.cancel = true; return; }
-    $("videoDlg").close();
-  };
-  $("videoDlg").addEventListener("cancel", (e) => {
-    if (vctx && vctx.busy) { e.preventDefault(); vctx.cancel = true; }
-  });
+  $("vCancel").onclick = () => $("videoDlg").close();
   $("videoDlg").addEventListener("close", () => {
     if (vctx && !vctx.busy) { vctx.info.dispose(); vctx = null; }
   });
@@ -320,18 +320,20 @@ function wireVideoDialog() {
 // ---- background removal -------------------------------------------------------------
 
 const MATTE_DEFAULTS = {
-  mode: "unmix", samples: [], protect: [], fuzz: 0, autoNoise: true, protectFuzz: 20,
-  bias: 1.4, despill: true, subject: true, grow: 8, speck: 4, choke: 0, feather: 0,
+  mode: "range", samples: [], protect: [], fuzz: 40, autoNoise: true, protectFuzz: 20,
+  bias: 1.4, despill: true, subject: true, grow: 8, speck: 4, choke: 0, feather: 0, defringe: 1,
 };
 
 function resetMatte() {
-  const keep = { ...prefs.matte };
+  // v2: the default became colour range; earlier saved "unmix" prefs are dropped
+  const keep = { ...prefs.matteV2 };
   delete keep.samples;
   delete keep.protect;
   const p = { ...clone(MATTE_DEFAULTS), ...keep };
   state.matte = { p, ver: 1, json: JSON.stringify(p), cache: { matte: [], mask: [] },
     view: "result", pick: "set", applied: false, appliedJson: null, info: null, ms: 0 };
-  if (state.mode === "matte") setMode("fx");
+  updateTabs();
+  if (state.mode === "matte") renderMattePanel();
 }
 
 let matteQueued = false;
@@ -340,7 +342,7 @@ function matteChanged(rebuild) {
   M.ver++;
   M.json = JSON.stringify(M.p);
   const { samples, protect, ...rest } = M.p; // eslint-disable-line no-unused-vars
-  prefs.matte = rest;
+  prefs.matteV2 = rest;
   savePrefs();
   if (rebuild) renderMattePanel();
   updateMatteStatus();
@@ -411,9 +413,12 @@ function matteImage(i) {
 function updateMatteStatus() {
   const seq = state.seq;
   const M = state.matte;
-  if (!seq || state.mode !== "matte" || state.exporting || M.view === "orig") return;
+  if (!seq || state.mode !== "matte" || M.view === "orig") { Activity.done("matte"); return; }
   const c = M.cache[M.view === "mask" ? "mask" : "matte"];
   const ok = c.filter((f) => f && f.ver === M.ver).length;
+  if (ok < seq.n) Activity.set("matte", `计算${M.view === "mask" ? "蒙版" : "抠图"}预览 ${ok}/${seq.n}`, ok / seq.n);
+  else Activity.done("matte");
+  if (state.exporting) return;
   setStatus(ok === seq.n ? `抠图预览就绪 · ${seq.n} 帧 · 约 ${Math.round(M.ms)} ms/帧` : `抠图预览 ${ok}/${seq.n}`);
 }
 
@@ -501,8 +506,8 @@ function renderMattePanel() {
   const set = (k, rebuild) => (v) => { p[k] = v; matteChanged(rebuild); };
   box.innerHTML = "";
   box.append(
-    el("div", { className: "panel-title matte-head" }, "抠图（按颜色选择）",
-      el("button", { textContent: "返回特效 ▸", onclick: () => setMode("fx") })),
+    el("div", { className: "panel-title matte-head" }, "抠图设置",
+      el("span", { className: "muted small", textContent: "按颜色选择 · 类似 PS 色彩范围" })),
     el("div", { className: "muted small", innerHTML:
       "在预览上<b>点击</b>取底色；<b>Shift+点击</b>加选底色；<b>Alt+点击</b>选要保留的颜色。没取色时自动用画面边框的颜色。" }),
     el("div", { className: "row wide" }, el("label", { textContent: "点击时" }),
@@ -512,8 +517,8 @@ function renderMattePanel() {
     swatchRow("保留", p.protect, (i) => { p.protect.splice(i, 1); matteChanged(true); }, "无"));
 
   const mode = el("select");
-  mode.append(el("option", { value: "unmix", textContent: "反混合（纯色底，保留光晕半透明）" }),
-    el("option", { value: "range", textContent: "色彩范围（多种底色 / 渐变底）" }));
+  mode.append(el("option", { value: "range", textContent: "色彩范围（默认，多种底色 / 渐变底）" }),
+    el("option", { value: "unmix", textContent: "反混合（纯色绿幕，光晕更通透）" }));
   mode.value = p.mode;
   mode.onchange = () => {
     p.mode = mode.value;
@@ -526,6 +531,8 @@ function renderMattePanel() {
     box.append(...numberRow("容差", { type: "float", min: 0, max: 120, step: 1, default: 0 }, p.fuzz, set("fuzz"),
       "在底色自身的噪声之上再放宽多少色阶。底色边缘有残留就加大"));
     box.append(...checkRow("自动底噪", p.autoNoise, set("autoNoise"), "按画面边框测出的底色波动自动加容差（压缩视频的绿幕会抖动几到几十个色阶）"));
+    box.append(...numberRow("去色边", { type: "float", min: 0, max: 3, step: 0.1, default: 1 }, p.defringe ?? 1, set("defringe"),
+      "去掉压缩视频在主体外侧留下的一圈弱色边：亮度没变化、只是颜色偏了的像素按底色处理。0 = 关闭；光晕被削弱时调小"));
   } else {
     box.append(...numberRow("颜色容差", { type: "float", min: 1, max: 150, step: 1, default: 40 }, p.fuzz, set("fuzz"),
       "与底色的色差（ΔE）小于它就去掉，越大去掉的颜色越多"));
@@ -551,6 +558,7 @@ function renderMattePanel() {
     segmented([["result", "结果"], ["mask", "蒙版"], ["orig", "原图"]], M.view, (v) => {
       M.view = v;
       for (const k of [...state.inflight.keys()]) if (typeof k === "string" && /^(matte|mask)/.test(k)) state.inflight.delete(k);
+      updateBadge();
       renderMattePanel();
       draw();
       updateMatteStatus();
@@ -560,9 +568,8 @@ function renderMattePanel() {
   updateMatteInfo();
 
   const actions = el("div", { className: "matte-actions" },
-    el("button", { className: "primary", textContent: M.applied && M.appliedJson === M.json ? "已应用 ✓" : "应用到全部帧",
-      title: "用当前参数抠全部帧，特效从抠好的帧上渲染（原文件不动）", onclick: () => applyMatte(false) }),
-    el("button", { textContent: "导出抠图帧", title: "把抠好的透明 PNG 写到 序列目录/matte/，或下载 zip", onclick: exportMatte }),
+    el("button", { className: "primary", textContent: M.applied && M.appliedJson === M.json ? "已应用 ✓ 去加特效 ▸" : "应用到全部帧 ▸",
+      title: "用当前参数抠全部帧，然后切到「特效」；特效从抠好的帧上渲染（原文件不动）", onclick: () => applyMatte(false) }),
     M.applied ? el("button", { textContent: "恢复原图", title: "特效改回从未抠图的帧渲染", onclick: restoreMatte }) : null,
     el("button", { textContent: "重置参数", onclick: () => {
       state.matte.p = clone(MATTE_DEFAULTS);
@@ -580,28 +587,33 @@ function clearFxCaches() {
 async function applyMatte(stay) {
   const seq = state.seq;
   const M = state.matte;
-  if (!seq || state.exporting) return false;
+  if (!seq) return false;
+  if (state.exporting) { setStatus(`正在${state.exporting}，请稍候`, true); return false; }
   if (M.applied && M.appliedJson === M.json) {
     if (!stay) setMode("fx");
     return true;
   }
-  setBusy(true);
+  setBusy("抠图");
   try {
     const json = M.json;
     const bufs = await collect("matte", { matte: json }, "抠图");
     setStatus("把抠好的帧交给引擎…");
+    Activity.set("job", "把抠好的帧交给特效引擎…", null, { prio: 10 });
     const info = await pool.setFrames(bufs, seq.w, seq.h);
+    Activity.done("job");
     M.applied = true;
     M.appliedJson = json;
     state.autoTint = info.tint;
     clearFxCaches();
     updateSeqInfo();
     setStatus(`已抠图 ${seq.n} 帧`);
+    updateTabs();
     if (!stay) setMode("fx");
     else renderMattePanel();
     bump();
     return true;
   } catch (e) {
+    Activity.done("job");
     setStatus("抠图失败: " + e.message, true);
     return false;
   } finally {
@@ -611,8 +623,10 @@ async function applyMatte(stay) {
 }
 
 async function restoreMatte() {
-  if (!state.seq || state.exporting) return;
-  setBusy(true);
+  if (!state.seq) return;
+  if (state.exporting) { setStatus(`正在${state.exporting}，请稍候`, true); return; }
+  setBusy("恢复原图");
+  Activity.set("job", "恢复未抠图的帧…", null, { prio: 10 });
   try {
     const info = await pool.setFrames(null);
     state.matte.applied = false;
@@ -620,12 +634,14 @@ async function restoreMatte() {
     state.autoTint = info.tint;
     clearFxCaches();
     updateSeqInfo();
+    updateTabs();
     renderMattePanel();
     bump();
     setStatus("已恢复为未抠图的帧");
   } catch (e) {
     setStatus("恢复失败: " + e.message, true);
   } finally {
+    Activity.done("job");
     setBusy(false);
     pump();
   }
@@ -633,9 +649,10 @@ async function restoreMatte() {
 
 async function exportMatte() {
   const seq = state.seq;
-  if (!seq || state.exporting) return;
+  if (!seq) { setStatus("先打开一个序列或视频", true); return; }
+  if (state.exporting) { setStatus(`正在${state.exporting}，请稍候`, true); return; }
   if (!(await applyMatte(true))) return;
-  setBusy(true);
+  setBusy("导出抠图帧");
   try {
     const bufs = await collect("curpng", {}, "编码");
     const files = seq.names.map((n, i) => ({ name: n, data: new Uint8Array(bufs[i]) }));
@@ -649,27 +666,63 @@ async function exportMatte() {
   }
 }
 
+function updateTabs() {
+  const has = !!state.seq;
+  const m = $("tabMatte");
+  m.disabled = !has;
+  m.title = has ? "按颜色去除背景" : "先打开序列或视频";
+  m.querySelector(".tab-done").hidden = !(state.matte && state.matte.applied);
+  for (const b of document.querySelectorAll("#modeTabs button")) {
+    b.classList.toggle("on", b.dataset.mode === state.mode);
+    b.setAttribute("aria-selected", b.dataset.mode === state.mode ? "true" : "false");
+  }
+}
+
 function setMode(m) {
-  if (m === "matte" && !state.seq) return;
+  if (m === "matte" && !state.seq) { setStatus("先打开序列或视频，再抠图", true); return; }
   state.mode = m;
+  if (state.showSource) setCompare(false);
+  document.body.classList.toggle("mode-matte", m === "matte");
+  document.body.classList.toggle("mode-fx", m !== "matte");
   $("fxPanel").hidden = m === "matte";
   $("mattePanel").hidden = m !== "matte";
-  $("btnMatte").classList.toggle("on", m === "matte");
-  $("btnCompare").disabled = m === "matte";
   canvas.classList.toggle("pick", m === "matte");
+  const exp = $("btnExport");
+  exp.textContent = m === "matte" ? "导出抠图帧" : "导出特效帧";
+  exp.title = m === "matte"
+    ? "把抠好的透明 PNG 写到 序列目录/matte/，或下载 zip"
+    : "按当前预设渲染整段，写到 序列目录/postfx_<预设名>/";
+  updateTabs();
+  updateBadge();
   if (m === "matte") {
+    Activity.done("render");
     renderMattePanel();
     updateMatteStatus();
-  } else if (state.seq) {
-    progress();
+  } else {
+    Activity.done("matte");
+    if (state.seq) progress();
+    renderTimeline();
+    applyPaneSizes();
   }
+  refreshScrollbars();
   draw();
   pump();
 }
 
+function updateBadge() {
+  const b = $("modeBadge");
+  if (!state.seq) { b.textContent = ""; return; }
+  if (state.mode === "matte") {
+    const v = { result: "结果", mask: "蒙版", orig: "原图" }[state.matte.view] || "";
+    b.textContent = `抠图 · ${v} · 点击取底色`;
+  } else {
+    b.textContent = state.matte && state.matte.applied ? "特效 · 基于抠图帧" : "特效";
+  }
+}
+
 function wireMedia() {
   wireVideoDialog();
-  $("btnMatte").onclick = () => setMode(state.mode === "matte" ? "fx" : "matte");
+  for (const b of document.querySelectorAll("#modeTabs button")) b.onclick = () => setMode(b.dataset.mode);
   canvas.addEventListener("click", pickColor);
   // Alt+click would otherwise focus the browser menu bar on Windows
   canvas.addEventListener("mousedown", (e) => { if (state.mode === "matte" && e.altKey) e.preventDefault(); });
