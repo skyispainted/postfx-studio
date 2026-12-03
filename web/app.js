@@ -135,9 +135,24 @@ class Pool {
   init() { return this.call(this.workers[0], { type: "init" }); }
   async load(seq) {
     for (const s of this.workers) s.seqVer = -1;
+    const msg = seq.raw
+      ? { type: "load", raw: true, names: seq.names, w: seq.w, h: seq.h, files: seq.frames }
+      : { type: "load", names: seq.names, files: seq.files };
     const rs = await Promise.all(this.workers.map((s) =>
-      this.call(s, { type: "load", names: seq.names, files: seq.files }).then((r) => {
+      this.call(s, { ...msg }).then((r) => {
         s.seqVer = seq.ver;
+        s.presetVer = null;
+        return r;
+      })));
+    return rs[0].info;
+  }
+  // Replace the frames effects render from (null = back to the loaded ones).
+  async setFrames(frames, w, h) {
+    const ver = state.seq.ver;
+    for (const s of this.workers) { s.seqVer = -1; s.presetVer = null; }
+    const rs = await Promise.all(this.workers.map((s) =>
+      this.call(s, { type: "setFrames", frames, w, h }).then((r) => {
+        s.seqVer = ver;
         s.presetVer = null;
         return r;
       })));
@@ -146,8 +161,8 @@ class Pool {
   idle() { return this.workers.filter((s) => !s.busy && state.seq && s.seqVer === state.seq.ver); }
   run(s, job) {
     s.busy = true;
-    const msg = { type: "job", kind: job.kind, i: job.i, preset: null };
-    if (job.kind !== "source" && s.presetVer !== job.ver) {
+    const msg = { type: "job", kind: job.kind, i: job.i, preset: null, matte: job.matte || null };
+    if ((job.kind === "render" || job.kind === "png") && s.presetVer !== job.ver) {
       msg.preset = job.json;
       s.presetVer = job.ver;
     }
@@ -172,7 +187,10 @@ const state = {
   seq: null, seqCounter: 0,
   frames: [], src: [], inflight: new Map(), srcWanted: false,
   cur: 0, playing: true, showSource: false, lastTick: 0, msAvg: 0,
-  exportQ: [],
+  urgentQ: [], // one-off jobs (export, apply matte, eyedropper) run before previews
+  mode: "fx",  // "fx" = effect layers, "matte" = background removal
+  orig: [],    // loaded (unmatted) frames, for the matte view and the eyedropper
+  matte: null, // set up by studio-media.js
 };
 let pool;
 
@@ -521,9 +539,10 @@ function bump() {
 // ---- scheduling & preview -------------------------------------------------------
 
 function nextJob() {
-  if (state.exportQ.length) return state.exportQ.shift();
+  if (state.urgentQ.length) return state.urgentQ.shift();
   const seq = state.seq;
   if (!seq) return null;
+  if (state.mode === "matte") return nextMatteJob();
   if (state.srcWanted) {
     for (let i = 0; i < seq.n; i++) {
       if (!state.src[i] && state.inflight.get("s" + i) === undefined) {
@@ -591,7 +610,9 @@ const ctx2d = canvas.getContext("2d");
 function draw() {
   const seq = state.seq;
   if (!seq) return;
-  const f = state.showSource ? state.src[state.cur] : state.frames[state.cur] && state.frames[state.cur].img;
+  let f;
+  if (state.mode === "matte") f = matteImage(state.cur);
+  else f = state.showSource ? state.src[state.cur] : state.frames[state.cur] && state.frames[state.cur].img;
   if (f) ctx2d.putImageData(f, 0, 0);
   $("frameSlider").value = state.cur;
   $("frameLabel").textContent = `${state.cur + 1}/${seq.n}`;
@@ -639,6 +660,7 @@ function setCompare(on) {
 
 async function loadSeq(seq) {
   if (!seq.names.length) { setStatus("这个文件夹里没有序列帧 PNG", true); return; }
+  state.dirtyVideo = false;
   setStatus(`载入 ${seq.names.length} 帧…`);
   seq.ver = ++state.seqCounter;
   try {
@@ -650,16 +672,19 @@ async function loadSeq(seq) {
   }
   state.frames = [];
   state.src = [];
+  state.orig = [];
   state.srcWanted = state.showSource;
   state.cur = 0;
+  resetMatte();
   state.autoTint = state.seq.tint;
   canvas.width = state.seq.w;
   canvas.height = state.seq.h;
   ctx2d.clearRect(0, 0, canvas.width, canvas.height);
   $("hint").hidden = true;
   $("frameSlider").max = state.seq.n - 1;
-  $("seqInfo").textContent = `${seq.name} · ${state.seq.w}×${state.seq.h} · ${state.seq.n} 帧${seq.dir ? "" : "（只读，导出为 zip）"}`;
-  $("seqInfo").title = seq.names.join("\n");
+  if (seq.fps) $("fps").value = Math.round(seq.fps * 100) / 100;
+  updateSeqInfo();
+  $("btnMatte").disabled = false;
   applyView();
   if (state.selected === "__preset") renderParams();
   bump();
@@ -695,12 +720,30 @@ async function pickDir() {
 
 // ---- export -------------------------------------------------------------------------
 
-async function exportFrames() {
+// Run one job per frame at high priority; resolves with the result buffers.
+function collect(kind, extra, label) {
   const seq = state.seq;
-  if (!seq) { setStatus("先打开一个序列", true); return; }
-  if (state.exporting) return;
-  const pname = safeName(state.preset.name);
-  const dirName = "postfx_" + pname;
+  const out = new Array(seq.n);
+  let done = 0;
+  return new Promise((resolve, reject) => {
+    for (let i = 0; i < seq.n; i++) {
+      state.urgentQ.push({
+        kind, i, ...extra,
+        done: (d) => {
+          out[i] = d.buf;
+          setStatus(`${label} ${++done}/${seq.n}`);
+          if (done === seq.n) resolve(out);
+        },
+        fail: (err) => { state.urgentQ.length = 0; reject(err); },
+      });
+    }
+    pump();
+  });
+}
+
+// Write a set of files to <sequence folder>/<dirName>/, or download a zip.
+async function saveSet(dirName, files) {
+  const seq = state.seq;
   let target = null;
   if (seq.dir) {
     try {
@@ -708,52 +751,57 @@ async function exportFrames() {
         target = await seq.dir.getDirectoryHandle(dirName, { create: true });
         let n = 0;
         for await (const _ of target.keys()) n++; // eslint-disable-line no-unused-vars
-        if (n && !confirm(`${seq.name}/${dirName}/ 里已有 ${n} 个文件，覆盖同名帧？\n（只动这个导出目录，原图不受影响）`)) return;
+        if (n && !confirm(`${seq.name}/${dirName}/ 里已有 ${n} 个文件，覆盖同名文件？\n（只动这个导出目录，原图不受影响）`)) return false;
       }
     } catch (e) {
       setStatus("没有写权限，改为下载 zip: " + e.message, true);
       target = null;
     }
   }
-  state.exporting = true;
-  $("btnExport").disabled = true;
-  const json = JSON.stringify(state.preset);
-  const ver = "export" + Date.now();
-  const out = new Array(seq.n);
-  let done = 0;
+  if (target) {
+    for (const f of files) await writeFile(target, f.name, f.data);
+    setStatus(`已导出 ${files.length} 个文件 → ${seq.name}/${dirName}/`);
+  } else {
+    download(`${safeName(seq.name)}_${dirName}.zip`, makeZip(files.map((f) => ({ name: `${dirName}/${f.name}`, data: f.data }))));
+    setStatus(`已打包 ${files.length} 个文件为 zip`);
+  }
+  return true;
+}
+
+function setBusy(b) {
+  state.exporting = b;
+  for (const id of ["btnExport", "btnMatte", "btnOpen", "btnVideo"]) $(id).disabled = b || (id === "btnMatte" && !state.seq);
+  document.body.classList.toggle("busy", b);
+}
+
+async function exportFrames() {
+  const seq = state.seq;
+  if (!seq) { setStatus("先打开一个序列", true); return; }
+  if (state.exporting) return;
+  const dirName = "postfx_" + safeName(state.preset.name);
+  setBusy(true);
   try {
-    await new Promise((resolve, reject) => {
-      for (let i = 0; i < seq.n; i++) {
-        state.exportQ.push({
-          kind: "png", i, ver, json,
-          done: (d) => {
-            out[i] = new Uint8Array(d.buf);
-            setStatus(`导出 ${++done}/${seq.n}`);
-            if (done === seq.n) resolve();
-          },
-          fail: (err) => { state.exportQ.length = 0; reject(err); },
-        });
-      }
-      pump();
-    });
-    const presetFile = JSON.stringify(state.preset, null, 2) + "\n";
-    if (target) {
-      for (let i = 0; i < seq.n; i++) await writeFile(target, seq.names[i], out[i]);
-      await writeFile(target, "_preset.json", presetFile);
-      setStatus(`已导出 ${seq.n} 帧 → ${seq.name}/${dirName}/`);
-    } else {
-      const files = seq.names.map((n, i) => ({ name: `${dirName}/${n}`, data: out[i] }));
-      files.push({ name: `${dirName}/_preset.json`, data: new TextEncoder().encode(presetFile) });
-      download(`${safeName(seq.name)}_${dirName}.zip`, makeZip(files));
-      setStatus(`已打包 ${seq.n} 帧为 zip`);
-    }
+    const bufs = await collect("png", { ver: "export" + Date.now(), json: JSON.stringify(state.preset) }, "导出");
+    const files = seq.names.map((n, i) => ({ name: n, data: new Uint8Array(bufs[i]) }));
+    files.push({ name: "_preset.json", data: new TextEncoder().encode(JSON.stringify(state.preset, null, 2) + "\n") });
+    if (await saveSet(dirName, files)) state.dirtyVideo = false;
   } catch (e) {
     setStatus("导出失败: " + e.message, true);
   } finally {
-    state.exporting = false;
-    $("btnExport").disabled = false;
+    setBusy(false);
     pump();
   }
+}
+
+function updateSeqInfo() {
+  const seq = state.seq;
+  if (!seq) return;
+  const tags = [];
+  if (seq.video) tags.push(`视频 ${seq.fps ? seq.fps.toFixed(2).replace(/\.?0+$/, "") + " fps" : ""}`.trim());
+  if (state.matte && state.matte.applied) tags.push("已抠图");
+  if (!seq.dir) tags.push("导出为 zip");
+  $("seqInfo").textContent = `${seq.name} · ${seq.w}×${seq.h} · ${seq.n} 帧${tags.length ? " · " + tags.join(" · ") : ""}`;
+  $("seqInfo").title = seq.names.join("\n");
 }
 
 // ---- wiring ---------------------------------------------------------------------------
@@ -825,7 +873,7 @@ function wire() {
   cmp.onmousedown = () => setCompare(true);
   cmp.onmouseup = cmp.onmouseleave = () => state.showSource && setCompare(false);
   document.addEventListener("keydown", (e) => {
-    if (e.target.matches("input, select, textarea")) return;
+    if (e.target.matches("input, select, textarea") || $("videoDlg").open) return;
     if (e.code === "Space") { e.preventDefault(); setPlaying(!state.playing); }
     else if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
       if (!state.seq) return;
@@ -834,8 +882,10 @@ function wire() {
       draw();
     } else if (e.code === "KeyC" && !e.repeat) setCompare(true);
   });
-  document.addEventListener("keyup", (e) => { if (e.code === "KeyC") setCompare(false); });
-  window.addEventListener("beforeunload", (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ""; } });
+  document.addEventListener("keyup", (e) => { if (e.code === "KeyC" && state.showSource) setCompare(false); });
+  window.addEventListener("beforeunload", (e) => {
+    if (state.dirty || state.dirtyVideo) { e.preventDefault(); e.returnValue = ""; }
+  });
 
   const vp = $("viewport");
   vp.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); vp.classList.add("drop"); } });
@@ -843,6 +893,8 @@ function wire() {
   vp.addEventListener("drop", async (e) => {
     e.preventDefault();
     vp.classList.remove("drop");
+    const video = [...e.dataTransfer.files].find(isVideoFile);
+    if (video) { openVideo(video); return; }
     const items = [...e.dataTransfer.items].filter((it) => it.kind === "file");
     if (items.length === 1 && items[0].getAsFileSystemHandle) {
       const h = await items[0].getAsFileSystemHandle();
@@ -874,6 +926,7 @@ async function main() {
   }
   for (const g of groups.values()) $("addType").append(g);
   wire();
+  wireMedia();
   applyView();
   const key = prefs.preset && presetByKey(prefs.preset) ? prefs.preset : "b:档位4";
   usePreset(key);

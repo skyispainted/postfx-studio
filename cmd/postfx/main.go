@@ -7,6 +7,8 @@
 //	postfx preset 档位4            print a built-in preset as JSON
 //	postfx layers                  print the layer types and parameters
 //	postfx compare dir_a dir_b     pixel-compare two PNG sequences
+//	postfx matte -o out [-params m.json] [-scale 0.23] src_dir
+//	                               resize and remove the backdrop by colour
 package main
 
 import (
@@ -55,6 +57,8 @@ func main() {
 		err = printJSON(engine.LayerTypes())
 	case "compare":
 		err = cmdCompare(os.Args[2:])
+	case "matte":
+		err = cmdMatte(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -77,6 +81,7 @@ func (e exitErr) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 func usage() {
 	fmt.Fprint(os.Stderr, `postfx render -preset <名称|文件.json> -o <输出目录> [-seed N] [-files-from 列表.txt] [源目录或PNG...]
+postfx matte -o <输出目录> [-params 抠图参数.json] [-scale 倍率] [源目录或PNG...]
 postfx presets | preset <名称> | layers | compare <目录A> <目录B>
 `)
 }
@@ -279,6 +284,83 @@ func cmdCompare(args []string) error {
 	fmt.Printf("%d 帧，%d 帧有差异，%d 个通道值不同，最大差 %d\n", a.N, frames, diff, maxd)
 	if diff > 0 {
 		return exitErr(1)
+	}
+	return nil
+}
+
+func cmdMatte(args []string) error {
+	fs := flag.NewFlagSet("matte", flag.ExitOnError)
+	out := fs.String("o", "", "输出目录（不能是源目录）")
+	params := fs.String("params", "", "抠图参数 JSON 文件（缺省 = 自动取边框底色、反混合）")
+	scale := fs.Float64("scale", 1, "先缩放到这个倍率")
+	list := fs.String("files-from", "", "按行列出源 PNG 的文本文件")
+	fs.Parse(args)
+	if *out == "" {
+		return errors.New("需要 -o")
+	}
+	var pb []byte
+	if *params != "" {
+		b, err := os.ReadFile(*params)
+		if err != nil {
+			return err
+		}
+		pb = b
+	}
+	mp, err := engine.ParseMatte(pb)
+	if err != nil {
+		return err
+	}
+	files, err := sources(fs.Args(), *list)
+	if err != nil {
+		return err
+	}
+	absOut, _ := filepath.Abs(*out)
+	frames := make([][]uint8, len(files))
+	var w, h int
+	for i, f := range files {
+		if d, _ := filepath.Abs(filepath.Dir(f)); strings.EqualFold(d, absOut) {
+			return fmt.Errorf("输出目录 %s 就是源目录，不覆盖原图", *out)
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		px, fw, fh, err := engine.DecodePNG(b)
+		if err != nil {
+			return fmt.Errorf("%s: %v", f, err)
+		}
+		if *scale != 1 {
+			nw, nh := max(1, int(float64(fw)**scale+0.5)), max(1, int(float64(fh)**scale+0.5))
+			if px, err = engine.ResizeRGBA(px, fw, fh, nw, nh); err != nil {
+				return err
+			}
+			fw, fh = nw, nh
+		}
+		if i == 0 {
+			w, h = fw, fh
+		} else if fw != w || fh != h {
+			return fmt.Errorf("%s: 尺寸与首帧不一致", f)
+		}
+		frames[i] = px
+	}
+	seq, err := engine.FromRGBA(files, w, h, frames)
+	if err != nil {
+		return err
+	}
+	m := engine.NewMatter(seq, mp)
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return err
+	}
+	for i, f := range files {
+		px, info := m.Frame(i)
+		dest := filepath.Join(*out, filepath.Base(f))
+		if err := writePNG(dest, w, h, px); err != nil {
+			return err
+		}
+		if i == 0 {
+			fmt.Fprintf(os.Stderr, "底色 %s，底噪 %.1f，全透明 %.0f%%\n", info.BG, info.Noise, info.Clear*100)
+		}
+		fmt.Println(dest)
 	}
 	return nil
 }

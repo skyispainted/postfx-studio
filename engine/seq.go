@@ -247,3 +247,28 @@ func (s *Sequence) FlareMap() []float64 {
 	}
 	return an.flareMap
 }
+
+// FromRGBA builds a sequence from already decoded straight-alpha frames.
+func FromRGBA(names []string, w, h int, frames [][]uint8) (*Sequence, error) {
+	if len(frames) == 0 {
+		return nil, fmt.Errorf("没有帧")
+	}
+	s := &Sequence{W: w, H: h, N: len(frames), Names: names}
+	for i, f := range frames {
+		if len(f) != 4*w*h {
+			return nil, fmt.Errorf("第 %d 帧大小 %d 字节，应为 %d", i+1, len(f), 4*w*h)
+		}
+		s.Pix = append(s.Pix, f)
+	}
+	return s, nil
+}
+
+// DecodePNG decodes one PNG into straight RGBA.
+func DecodePNG(b []byte) ([]uint8, int, int, error) {
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	r := img.Bounds()
+	return toNRGBA(img), r.Dx(), r.Dy(), nil
+}

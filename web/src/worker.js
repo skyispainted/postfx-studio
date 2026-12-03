@@ -17,10 +17,19 @@ const ready = (async () => {
 })();
 
 let size = 0;
+let matteKey = null; // the matte params this worker has prepared
 
 function result(json) {
   const r = JSON.parse(json);
   if (r && r.error) throw new Error(r.error);
+  return r;
+}
+
+const u8 = (list) => list.map((b) => new Uint8Array(b));
+
+function sized(r) {
+  size = r.w * r.h * 4;
+  matteKey = null;
   return r;
 }
 
@@ -34,24 +43,39 @@ self.onmessage = async (e) => {
           layerTypes: JSON.parse(postfx.layerTypes()), builtins: JSON.parse(postfx.builtins()) });
         break;
       case "load": {
-        const r = result(postfx.load(m.names, m.files.map((b) => new Uint8Array(b))));
-        size = r.w * r.h * 4;
-        self.postMessage({ type: "loaded", id: m.id, info: r });
+        const r = m.raw
+          ? postfx.loadRaw(m.names, m.w, m.h, u8(m.files))
+          : postfx.load(m.names, u8(m.files));
+        self.postMessage({ type: "loaded", id: m.id, info: sized(result(r)) });
+        break;
+      }
+      case "setFrames": {
+        const r = m.frames ? postfx.setFrames(m.w, m.h, u8(m.frames)) : postfx.resetFrames();
+        self.postMessage({ type: "loaded", id: m.id, info: result(r) });
         break;
       }
       case "job": {
-        let tint = null;
+        let tint = null, info = null;
         if (m.preset != null) tint = result(postfx.setPreset(m.preset)).tint;
-        if (m.kind === "png") {
-          const png = postfx.png(m.i);
+        if (m.kind === "png" || m.kind === "curpng") {
+          const png = m.kind === "png" ? postfx.png(m.i) : postfx.curPng(m.i);
           if (!png) throw new Error("PNG 编码失败");
           self.postMessage({ type: "done", id: m.id, i: m.i, tint, buf: png.buffer }, [png.buffer]);
-        } else {
-          const px = new Uint8Array(size);
-          const err = m.kind === "source" ? postfx.source(m.i, px) : postfx.render(m.i, px);
-          if (err) throw new Error(err);
-          self.postMessage({ type: "done", id: m.id, i: m.i, tint, buf: px.buffer }, [px.buffer]);
+          break;
         }
+        const px = new Uint8Array(size);
+        if (m.kind === "matte" || m.kind === "mask") {
+          if (matteKey !== m.matte) {
+            result(postfx.setMatte(m.matte));
+            matteKey = m.matte;
+          }
+          info = result(postfx.matte(m.i, m.kind === "mask" ? 1 : 0, px));
+        } else {
+          const fn = m.kind === "source" ? postfx.source : m.kind === "orig" ? postfx.orig : postfx.render;
+          const err = fn(m.i, px);
+          if (err) throw new Error(err);
+        }
+        self.postMessage({ type: "done", id: m.id, i: m.i, tint, info, buf: px.buffer }, [px.buffer]);
         break;
       }
     }
