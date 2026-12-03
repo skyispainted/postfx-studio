@@ -18,16 +18,6 @@
     <button role="tab" data-mode="matte" id="tabMatte" title="按颜色去除背景"><span class="step">1</span>抠图<span class="tab-done" hidden>✓</span></button>
     <button role="tab" data-mode="fx" id="tabFx" title="叠加特效图层、调轨道"><span class="step">2</span>特效</button>
   </nav>
-  <div class="group fx-only">
-    <label>预设 <select id="presetSel"></select></label>
-    <span id="dirtyMark" class="dirty" hidden title="有未保存的修改">●</span>
-    <button id="btnSave">保存</button>
-    <button id="btnSaveAs">另存为…</button>
-    <button id="btnDelete">删除</button>
-    <button id="btnImport" title="从 JSON 文件导入预设">导入</button>
-    <button id="btnExportJson" title="把当前预设下载为 JSON">导出 JSON</button>
-    <button id="btnPresetDir" title="关联一个文件夹，保存预设时同时写 <名称>.json 进去（make_asset.py 可直接读取）">预设文件夹…</button>
-  </div>
   <div class="group right">
     <button id="btnExport" class="primary" title="按当前预设渲染整段，写到 序列目录/postfx_<预设名>/">导出特效帧</button>
   </div>
@@ -36,7 +26,25 @@
 <main>
   <aside id="left">
     <div id="fxPanel">
-      <div class="fx-head"><div class="panel-title">特效属性</div><button id="btnPresetSettings">预设设置</button></div>
+      <section class="preset-card">
+        <div class="preset-row">
+          <span class="card-title">预设</span>
+          <select id="presetSel" title="选择内置或自己的预设"></select>
+          <span id="dirtyMark" class="dirty" hidden title="有未保存的修改">●</span>
+        </div>
+        <div class="preset-row btns">
+          <button id="btnSave" title="保存当前修改">保存</button>
+          <button id="btnSaveAs" title="另存为新的预设">另存为…</button>
+          <button id="btnDelete" title="删除这个自定义预设">删除</button>
+          <button id="btnPresetSettings" title="名称、随机种子、主题色、边缘渐隐">设置</button>
+          <button id="btnPresetMore" class="more" title="导入 / 导出 / 预设文件夹" aria-haspopup="true" aria-expanded="false">⋯</button>
+        </div>
+        <div id="presetMore" class="preset-row btns" hidden>
+          <button id="btnImport" title="从 JSON 文件导入预设">导入 JSON</button>
+          <button id="btnExportJson" title="把当前预设下载为 JSON">导出 JSON</button>
+          <button id="btnPresetDir" title="关联一个文件夹，保存预设时同时写 <名称>.json 进去（make_asset.py 可直接读取）">预设文件夹…</button>
+        </div>
+      </section>
       <ul id="layerList" hidden></ul>
       <div class="add-row" hidden><select id="addType"></select><button id="btnAdd">+ 添加图层</button></div>
       <div class="panel-title" id="paramTitle"></div>

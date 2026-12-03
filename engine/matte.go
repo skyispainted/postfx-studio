@@ -347,6 +347,12 @@ func (m *Matter) rawAlpha(i int) ([]float32, []float32, []uint8, [][3]float64) {
 					if d > 0 {
 						room = 255 - b[ch]
 					}
+					// A channel the key leaves nearly empty (R=14 on green)
+					// has almost no room to move: a few levels of codec noise
+					// there would read as half opacity and leave speckle all
+					// over the backdrop.  Never measure against less room
+					// than minRoom.
+					room = math.Max(room, minRoom)
 					v := (math.Abs(d) - noise) / math.Max(room-noise, 1)
 					kk = math.Max(kk, v)
 				}
@@ -398,6 +404,9 @@ func (m *Matter) rawAlpha(i int) ([]float32, []float32, []uint8, [][3]float64) {
 }
 
 func lumaOf(c [3]float64) float64 { return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2] }
+
+// minRoom is the least headroom a channel is measured against in unmix mode.
+const minRoom = 64
 
 // ---- connected components -----------------------------------------------------
 

@@ -1105,6 +1105,12 @@ function wire() {
     usePreset(e.target.value);
   };
   $("btnPresetSettings").onclick = () => select("__preset");
+  $("btnPresetMore").onclick = () => {
+    const box = $("presetMore");
+    box.hidden = !box.hidden;
+    $("btnPresetMore").setAttribute("aria-expanded", box.hidden ? "false" : "true");
+    refreshScrollbars();
+  };
   $("btnSave").onclick = () => savePreset(false);
   $("btnSaveAs").onclick = () => savePreset(true);
   $("btnDelete").onclick = () => {

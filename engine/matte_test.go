@@ -153,3 +153,42 @@ func TestMatteDefringe(t *testing.T) {
 		t.Errorf("subject alpha %d", a)
 	}
 }
+
+// On a green key the red channel sits near 0, so codec noise of a few levels
+// toward 0 must not turn into opacity.
+func TestMatteNoSpeckleInEmptyChannel(t *testing.T) {
+	W, H := 48, 32
+	s := &Sequence{W: W, H: H, N: 1}
+	p := make([]uint8, 4*W*H)
+	for k := 0; k < W*H; k++ {
+		r := uint8(14)
+		if k%7 == 0 {
+			r = 7 // dark speck: 7 levels below the key's red
+		}
+		p[4*k], p[4*k+1], p[4*k+2], p[4*k+3] = r, 188, 51, 255
+	}
+	for y := 10; y < 22; y++ {
+		for x := 18; x < 30; x++ {
+			k := 4 * (y*W + x)
+			p[k], p[k+1], p[k+2] = 240, 235, 250
+		}
+	}
+	s.Pix = [][]uint8{p}
+	mp, _ := ParseMatte([]byte(`{"mode":"unmix","subject":false,"speck":0,"samples":["#0ebc33"]}`))
+	out, _ := NewMatter(s, mp).Frame(0)
+	worst := uint8(0)
+	for y := 0; y < H; y++ {
+		for x := 0; x < W; x++ {
+			if x >= 16 && x < 32 && y >= 8 && y < 24 {
+				continue
+			}
+			worst = max(worst, out[4*(y*W+x)+3])
+		}
+	}
+	if worst > 8 {
+		t.Errorf("backdrop speckle alpha %d", worst)
+	}
+	if a := out[4*(16*W+24)+3]; a < 240 {
+		t.Errorf("subject alpha %d", a)
+	}
+}
