@@ -10,7 +10,9 @@
   <div class="brand">PostFX Studio</div>
   <div class="group">
     <button id="btnOpen" title="选择一个装着序列帧 PNG 的文件夹（也可以把文件夹拖进来）">打开序列…</button>
+    <button id="btnVideo" title="导入视频，抽成序列帧（也可以把视频文件拖进来）">打开视频…</button>
     <button id="btnReopen" hidden></button>
+    <button id="btnMatte" disabled title="按颜色去除背景（类似 Photoshop 色彩范围）">抠图</button>
     <span id="seqInfo" class="muted">未载入序列</span>
   </div>
   <div class="group">
@@ -30,15 +32,18 @@
 
 <main>
   <aside id="left">
-    <div class="panel-title">图层 <span class="muted small">（自上而下叠加，可拖动排序）</span></div>
-    <ul id="layerList"></ul>
-    <div class="add-row">
-      <select id="addType"></select>
-      <button id="btnAdd">+ 添加图层</button>
+    <div id="fxPanel">
+      <div class="panel-title">图层 <span class="muted small">（自上而下叠加，可拖动排序）</span></div>
+      <ul id="layerList"></ul>
+      <div class="add-row">
+        <select id="addType"></select>
+        <button id="btnAdd">+ 添加图层</button>
+      </div>
+      <div class="panel-title" id="paramTitle"></div>
+      <div id="paramHelp" class="muted small"></div>
+      <div id="params"></div>
     </div>
-    <div class="panel-title" id="paramTitle"></div>
-    <div id="paramHelp" class="muted small"></div>
-    <div id="params"></div>
+    <div id="mattePanel" hidden></div>
   </aside>
 
   <section id="stage">
@@ -46,7 +51,7 @@
       <div id="bgLayer"></div>
       <canvas id="view"></canvas>
       <div id="hint">
-        <p>把装着序列帧 PNG 的<b>文件夹</b>拖到这里，或点左上角「打开序列…」</p>
+        <p>把装着序列帧 PNG 的<b>文件夹</b>或一个<b>视频文件</b>拖到这里，或点左上角「打开序列…」「打开视频…」</p>
         <p class="muted small">PNG 按文件名里的数字排序，以 _ 开头的文件忽略。原图只读，导出写到子目录 postfx_&lt;预设名&gt;/。</p>
       </div>
     </div>
@@ -54,7 +59,7 @@
       <button id="btnPlay" title="空格">⏸</button>
       <input id="frameSlider" type="range" min="0" max="0" value="0">
       <span id="frameLabel" class="mono">0/0</span>
-      <label>帧率 <input id="fps" type="number" min="1" max="60" step="1" value="15"></label>
+      <label>帧率 <input id="fps" type="number" min="1" max="60" step="any" value="15"></label>
       <label>缩放 <select id="zoom"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>6</option></select>×</label>
       <label><input id="smooth" type="checkbox"> 平滑</label>
       <label>背景 <select id="bg">
@@ -67,11 +72,45 @@
   </section>
 </main>
 
+<dialog id="videoDlg">
+  <form method="dialog" id="videoForm">
+    <h3>导入视频</h3>
+    <div id="vInfo" class="vinfo"></div>
+    <div class="vgrid">
+      <label>起始（秒）</label><input id="vStart" type="number" min="0" step="0.01" value="0">
+      <label>结束（秒）</label><input id="vEnd" type="number" min="0" step="0.01">
+      <label>抽帧帧率</label><span><input id="vFps" type="number" min="0.1" max="120" step="any" value="15"> fps
+        <button type="button" class="chip" data-fps="src">原帧率</button>
+        <button type="button" class="chip" data-fps="15">15</button>
+        <button type="button" class="chip" data-fps="12">12</button></span>
+      <label>帧数上限</label><span><input id="vMax" type="number" min="2" max="2000" step="1" value="100">
+        <span class="muted small">超过时降低帧率，不截断</span></span>
+      <label>缩放倍率</label><span><input id="vScale" type="number" min="0.01" max="1" step="0.01" value="0.23">
+        <button type="button" class="chip" data-scale="0.13">0.13</button>
+        <button type="button" class="chip" data-scale="0.17">0.17</button>
+        <button type="button" class="chip" data-scale="0.23">0.23</button>
+        <button type="button" class="chip" data-scale="0.5">0.5</button>
+        <button type="button" class="chip" data-scale="1">1</button></span>
+      <label>输出宽度</label><span><input id="vWidth" type="number" min="8" step="1"> px <span id="vSize" class="mono"></span></span>
+    </div>
+    <div id="vSummary" class="vsummary"></div>
+    <div id="vWarn"></div>
+    <label class="vcheck"><input id="vMatte" type="checkbox" checked> 导入后打开抠图</label>
+    <div id="vProgress" hidden><progress id="vBar" max="1" value="0"></progress> <span id="vProgText" class="mono"></span></div>
+    <div class="vbtns">
+      <button type="button" id="vCancel">取消</button>
+      <button type="button" id="vGo" class="primary">导入</button>
+    </div>
+  </form>
+</dialog>
+
 <input id="fileImport" type="file" accept=".json,application/json" hidden>
 <input id="fileBg" type="file" accept="image/*" hidden>
+<input id="fileVideo" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.mkv" hidden>
 <input id="dirFallback" type="file" webkitdirectory multiple hidden>
 
 <script src="engine.js"></script>
 <script src="app.js"></script>
+<script src="studio-media.js"></script>
 </body>
 </html>
