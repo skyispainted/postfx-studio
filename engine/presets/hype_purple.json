@@ -1,6 +1,6 @@
 {
   "name": "燃·紫金天尊",
-  "note": "紫金字 + 能量漩涡 + 金色法阵 + 星芒",
+  "note": "紫金字 + 能量漩涡 + 金色法阵 + 从轮廓冒出的紫火",
   "seed": 9,
   "rng": "layer",
   "edge": 0,
@@ -36,6 +36,19 @@
       "params": {
         "strength": 0.9,
         "color": "#ffcf5a"
+      }
+    },
+    {
+      "id": "fireball",
+      "type": "fireball",
+      "enabled": true,
+      "params": {
+        "count": 1,
+        "size": 0.65,
+        "strength": 0.9,
+        "color": "#7a16ff",
+        "mid": "#d84dff",
+        "core": "#ffe6a0"
       }
     },
     {

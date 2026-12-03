@@ -78,6 +78,49 @@ func TestOutlineIgnoresInteriorNoise(t *testing.T) {
 	}
 }
 
+// Edge effects must follow the live frame.  The subject sits on the left in
+// half of the loop and on the right in the other half; when the subject is on
+// the left, nothing may be drawn on the right (the loop-mean silhouette there
+// would show as a static ghost).
+func TestEdgeEffectsHaveNoGhost(t *testing.T) {
+	W, H, N := 160, 60, 8
+	s := &Sequence{W: W, H: H, N: N}
+	for i := 0; i < N; i++ {
+		cx := 40.0
+		if i >= N/2 {
+			cx = 120
+		}
+		p := make([]uint8, 4*W*H)
+		for y := 0; y < H; y++ {
+			for x := 0; x < W; x++ {
+				dx, dy := (float64(x)-cx)/16, (float64(y)-30)/12
+				if dx*dx+dy*dy < 1 {
+					k := 4 * (y*W + x)
+					p[k], p[k+1], p[k+2], p[k+3] = 200, 160, 80, 255
+				}
+			}
+		}
+		s.Pix = append(s.Pix, p)
+	}
+	for _, typ := range []string{"outline", "chase", "fireaura", "gild", "heat"} {
+		params := map[string]any{}
+		for _, sp := range layerType(typ).Params {
+			params[sp.Key] = sp.Default
+		}
+		out := renderLayerAt(t, s, typ, params, 0)
+		worst := 0
+		for y := 0; y < H; y++ {
+			for x := 100; x < 140; x++ {
+				k := 4 * (y*W + x)
+				worst = max(worst, int(out[k+3]))
+			}
+		}
+		if worst > 3 {
+			t.Errorf("%s: ghost of the other frames' silhouette, alpha %d", typ, worst)
+		}
+	}
+}
+
 func TestRingIsNotCroppedToRectangle(t *testing.T) {
 	W, H := 240, 120
 	s := synthSeq(W, H, 4)

@@ -1,6 +1,6 @@
 {
   "name": "燃·烈焰屠龙",
-  "note": "鎏金字 + 整圈烈焰 + 火星 + 冲击波 + 闪白",
+  "note": "鎏金火焰字：整圈烈焰 + 从轮廓炸开的火云 + 火星 + 冲击波",
   "seed": 9,
   "rng": "layer",
   "edge": 0,
@@ -17,6 +17,17 @@
         "dark": "#3a0800",
         "color": "#ff8a1c",
         "light": "#fff1b0"
+      }
+    },
+    {
+      "id": "fireball",
+      "type": "fireball",
+      "enabled": true,
+      "params": {
+        "count": 1,
+        "phase": 0.0,
+        "size": 0.8,
+        "strength": 1.25
       }
     },
     {

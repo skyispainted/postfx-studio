@@ -36,19 +36,6 @@ func init() {
 		New: func() Layer { return &shockwaveLayer{} },
 	})
 	register(&LayerType{
-		Type: "speedlines", Label: "极速线", Group: "燃向",
-		Help: "从画面四周向主体冲进来的放射速度线，可以单独做燃向底",
-		Params: []ParamSpec{
-			{Key: "count", Label: "线条数量", Type: "int", Min: 8, Max: 64, Step: 1, Default: 28},
-			{Key: "speed", Label: "每圈冲几次", Type: "int", Min: 1, Max: 4, Step: 1, Default: 2},
-			{Key: "length", Label: "线长", Type: "float", Min: 20, Max: 300, Step: 1, Default: 115},
-			{Key: "width", Label: "线宽", Type: "float", Min: 0.5, Max: 12, Step: 0.1, Default: 2.2},
-			{Key: "strength", Label: "强度", Type: "float", Min: 0, Max: 3, Step: 0.01, Default: 0.8},
-			{Key: "color", Label: "颜色", Type: "color", Default: "#ffffff"},
-		},
-		New: func() Layer { return &speedlinesLayer{} },
-	})
-	register(&LayerType{
 		Type: "fireaura", Label: "烈焰气场", Group: "燃向",
 		Help: "整圈轮廓往上窜火舌，核心白黄、外焰橙红；换颜色可做魔焰 / 冰焰 / 金焰",
 		Params: []ParamSpec{
@@ -108,35 +95,6 @@ func init() {
 			{Key: "color", Label: "颜色", Type: "color", Default: "#65d8ff"},
 		},
 		New: func() Layer { return &runesLayer{} },
-	})
-	register(&LayerType{
-		Type: "meteor", Label: "流星拖尾", Group: "燃向",
-		Help: "几条斜向流星从画面外侧划过，适合做燃向背景的运动感",
-		Params: []ParamSpec{
-			{Key: "count", Label: "流星数量", Type: "int", Min: 2, Max: 20, Step: 1, Default: 8},
-			{Key: "speed", Label: "每圈划过次数", Type: "int", Min: 1, Max: 4, Step: 1, Default: 2},
-			{Key: "length", Label: "拖尾长度", Type: "float", Min: 20, Max: 220, Step: 1, Default: 75},
-			{Key: "width", Label: "拖尾宽度", Type: "float", Min: 0.3, Max: 4, Step: 0.1, Default: 1.2},
-			{Key: "angle", Label: "飞行角度", Type: "float", Min: 10, Max: 80, Step: 1, Default: 36},
-			{Key: "strength", Label: "强度", Type: "float", Min: 0, Max: 3, Step: 0.01, Default: 1.0},
-			{Key: "color", Label: "颜色", Type: "color", Default: "#b9e7ff"},
-		},
-		New: func() Layer { return &meteorLayer{} },
-	})
-	register(&LayerType{
-		Type: "beam", Label: "冲天光柱", Group: "燃向",
-		Help: "爆极品时的冲天光柱：白色亮芯 + 彩色柱体 + 宽柔光三层，底部光盘，柱内光点上升",
-		Params: []ParamSpec{
-			{Key: "count", Label: "光柱数量", Type: "int", Min: 1, Max: 7, Step: 1, Default: 3},
-			{Key: "width", Label: "柱体宽度", Type: "float", Min: 3, Max: 80, Step: 0.5, Default: 22},
-			{Key: "spread", Label: "左右分布", Type: "float", Min: 0, Max: 1.2, Step: 0.01, Default: 0.7, Help: "光柱占主体宽度的比例；0 = 全部在中间"},
-			{Key: "sparks", Label: "上升光点", Type: "int", Min: 0, Max: 40, Step: 1, Default: 10, Help: "每根光柱"},
-			{Key: "speed", Label: "每圈流动次数", Type: "int", Min: 1, Max: 6, Step: 1, Default: 2},
-			{Key: "pulse", Label: "呼吸", Type: "float", Min: 0, Max: 1, Step: 0.01, Default: 0.3},
-			{Key: "strength", Label: "强度", Type: "float", Min: 0, Max: 3, Step: 0.01, Default: 1.1},
-			{Key: "color", Label: "颜色", Type: "color", Default: "#ffc928"},
-		},
-		New: func() Layer { return &beamLayer{} },
 	})
 }
 
@@ -263,6 +221,91 @@ func streakLine(L *Light, x0, y0, x1, y1, width float64, color [3]float64, gain 
 	}
 }
 
+// strokePt is one vertex of a continuous stroke: width, gain and colour are
+// interpolated along each segment.
+type strokePt struct {
+	x, y, w, g float64
+	col        [3]float64
+}
+
+// strokePath draws a polyline as one continuous stroke.  Each pixel takes
+// the strongest contribution of any segment instead of the sum, so joints
+// neither gap (chained streakLines taper at both ends, which reads as a
+// dashed line) nor double up.
+func strokePath(L *Light, pts []strokePt) {
+	if len(pts) < 2 {
+		return
+	}
+	xmin, ymin, xmax, ymax := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, p := range pts {
+		m := p.w*2.6 + 1
+		xmin, xmax = math.Min(xmin, p.x-m), math.Max(xmax, p.x+m)
+		ymin, ymax = math.Min(ymin, p.y-m), math.Max(ymax, p.y+m)
+	}
+	x0, x1 := max(0, int(math.Floor(xmin))), min(L.W-1, int(math.Ceil(xmax)))
+	y0, y1 := max(0, int(math.Floor(ymin))), min(L.H-1, int(math.Ceil(ymax)))
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+	bw := x1 - x0 + 1
+	best := make([]float64, bw*(y1-y0+1))
+	col := make([][3]float64, len(best))
+	for s := 1; s < len(pts); s++ {
+		a, b := pts[s-1], pts[s]
+		dx, dy := b.x-a.x, b.y-a.y
+		l2 := dx*dx + dy*dy
+		m := math.Max(a.w, b.w)*2.6 + 1
+		sx0, sx1 := max(x0, int(math.Floor(math.Min(a.x, b.x)-m))), min(x1, int(math.Ceil(math.Max(a.x, b.x)+m)))
+		sy0, sy1 := max(y0, int(math.Floor(math.Min(a.y, b.y)-m))), min(y1, int(math.Ceil(math.Max(a.y, b.y)+m)))
+		for y := sy0; y <= sy1; y++ {
+			for x := sx0; x <= sx1; x++ {
+				px, py := float64(x)-a.x, float64(y)-a.y
+				u := 0.0
+				if l2 > 1e-9 {
+					u = max(0, min(1, (px*dx+py*dy)/l2))
+				}
+				w := a.w + (b.w-a.w)*u
+				if w <= 1e-3 {
+					continue
+				}
+				q := math.Hypot(px-u*dx, py-u*dy) / w
+				e := math.Exp(-q*q) * (a.g + (b.g-a.g)*u)
+				j := (y-y0)*bw + (x - x0)
+				if e > best[j] {
+					best[j] = e
+					col[j] = lerp3(a.col, b.col, u)
+				}
+			}
+		}
+	}
+	for j, e := range best {
+		if e < 1e-4 {
+			continue
+		}
+		x, y := x0+j%bw, y0+j/bw
+		e *= borderFade(L.W, L.H, x, y, 12)
+		k := y*L.W + x
+		for ch := 0; ch < 3; ch++ {
+			L.add(k, ch, e*col[j][ch])
+		}
+	}
+}
+
+// layeredStroke draws a wide glow, the body and a thin white core along the
+// same path.
+func layeredStroke(L *Light, pts []strokePt, glow, core float64) {
+	g := make([]strokePt, len(pts))
+	c := make([]strokePt, len(pts))
+	white := [3]float64{1, 1, 1}
+	for i, p := range pts {
+		g[i] = strokePt{p.x, p.y, p.w * 2.4, p.g * glow, p.col}
+		c[i] = strokePt{p.x, p.y, p.w * 0.32, p.g * core, white}
+	}
+	strokePath(L, g)
+	strokePath(L, pts)
+	strokePath(L, c)
+}
+
 // ---- burst -------------------------------------------------------------------
 
 type burstLayer struct {
@@ -356,7 +399,7 @@ func (s *shockwaveLayer) Render(c *Context, f *Frame, i int, t float64, w *Worki
 				// rough, irregular wave edge rather than a perfect circle
 				ang := math.Atan2(dy, dx)
 				ring *= 0.75 + 0.25*math.Sin(ang*11+float64(k)*1.7)
-				e := ring * env * (1 - 0.75*float64(c.Stable[y*c.W+x])) * borderFade(c.W, c.H, x, y, 18)
+				e := ring * env * (1 - 0.75*float64(f.A[y*c.W+x])) * borderFade(c.W, c.H, x, y, 18)
 				if e < 1e-4 {
 					continue
 				}
@@ -376,53 +419,6 @@ func (s *shockwaveLayer) Render(c *Context, f *Frame, i int, t float64, w *Worki
 				streakLine(L, x0, y0, x0+ca*ln*aspect, y0+sa*ln, 0.8+1.2*u, s.color.V, env*0.35)
 			}
 		}
-	}
-}
-
-// ---- speed lines -------------------------------------------------------------
-
-type speedLine struct {
-	phase, ax, ay, bx, by float64
-}
-
-type speedlinesLayer struct {
-	p     Params
-	color Color
-	lines []speedLine
-}
-
-func (s *speedlinesLayer) Prepare(c *Context, p Params, rng *RNG) error {
-	s.p, s.color = p, c.Color(p.S("color"))
-	cx, cy := centerOf(c)
-	n := p.I("count")
-	length := p.F("length")
-	base := math.Min(float64(c.W), float64(c.H))
-	s.lines = make([]speedLine, n)
-	for i := range s.lines {
-		ang := rng.Uniform(0, tau)
-		r0 := base * rng.Uniform(0.46, 0.72)
-		ca, sa := math.Cos(ang), math.Sin(ang)
-		s.lines[i] = speedLine{phase: rng.Random(), ax: cx + ca*r0, ay: cy + sa*r0,
-			bx: cx + ca*(r0+length), by: cy + sa*(r0+length)}
-	}
-	return nil
-}
-
-func (s *speedlinesLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
-	L := w.Light()
-	speed := float64(s.p.I("speed"))
-	str, width := s.p.F("strength"), s.p.F("width")
-	for _, line := range s.lines {
-		u := phase01(speed*t + line.phase)
-		env := math.Pow(math.Sin(math.Pi*u), 0.65) * str
-		if env < 0.01 {
-			continue
-		}
-		x0 := line.ax + (line.bx-line.ax)*u
-		y0 := line.ay + (line.by-line.ay)*u
-		x1 := line.ax + (line.bx-line.ax)*(u+0.25)
-		y1 := line.ay + (line.by-line.ay)*(u+0.25)
-		streakLine(L, x0, y0, x1, y1, width, s.color.V, env*0.85)
 	}
 }
 
@@ -461,8 +457,6 @@ func periodicNoise(x, y float64, py, seed int) float64 {
 type fireauraLayer struct {
 	p                Params
 	color, mid, core Color
-	idx              []int32
-	base             []float32 // 1 at the edge, 0 at the flame's reach
 	seed             int
 }
 
@@ -470,10 +464,17 @@ func (f *fireauraLayer) Prepare(c *Context, p Params, rng *RNG) error {
 	f.p = p
 	f.color, f.mid, f.core = c.Color(p.S("color")), c.Color(p.S("mid")), c.Color(p.S("core"))
 	f.seed = int(rng.Uint32() & 0xffff)
+	return nil
+}
+
+// field is the flame base of the live frame: 1 at the edge, 0 at the flame's
+// reach.  It follows frame i, so moving artwork never leaves a static flame
+// silhouette behind.
+func (f *fireauraLayer) field(c *Context, frame *Frame, i int) ([]int32, []float32) {
 	W, H := c.W, c.H
-	d := signedEdgeDistance(c.Stable, W, H, 0.5)
-	spread := math.Max(1, p.F("spread"))
-	height := math.Max(spread, p.F("height"))
+	d := c.FrameEdgeDist(i, frame.A)
+	spread := math.Max(1, f.p.F("spread"))
+	height := math.Max(spread, f.p.F("height"))
 	k := float32(spread / height)
 	// upward-stretched distance: climbing costs k per px, so the field reaches
 	// `height` above the artwork but only `spread` beside and below it
@@ -481,33 +482,32 @@ func (f *fireauraLayer) Prepare(c *Context, p Params, rng *RNG) error {
 	for x := 0; x < W; x++ {
 		prev := float32(math.Inf(1))
 		for y := H - 1; y >= 0; y-- {
-			i := y*W + x
-			v := max(d[i], 0)
-			if d[i] <= 0 {
-				v = 0
-			}
+			j := y*W + x
+			v := max(d[j], 0)
 			u := min(v, prev+k)
-			U[i] = u
+			U[j] = u
 			prev = u
 		}
 	}
-	inner := p.F("inner")
-	for i := range U {
+	inner := f.p.F("inner")
+	var idx []int32
+	var base []float32
+	for j := range U {
 		var b float64
-		if d[i] < 0 {
+		if d[j] < 0 {
 			// inside the artwork: only a thin rim, controlled by inner
-			x := float64(-d[i]) / 2.5
+			x := float64(-d[j]) / 2.5
 			b = inner * math.Exp(-x*x)
 		} else {
-			b = 1 - float64(U[i])/spread
+			b = 1 - float64(U[j])/spread
 		}
 		if b <= 0.005 {
 			continue
 		}
-		f.idx = append(f.idx, int32(i))
-		f.base = append(f.base, float32(min(1, b)))
+		idx = append(idx, int32(j))
+		base = append(base, float32(min(1, b)))
 	}
-	return nil
+	return idx, base
 }
 
 func (f *fireauraLayer) Render(c *Context, frame *Frame, i int, t float64, w *Working) {
@@ -519,9 +519,10 @@ func (f *fireauraLayer) Render(c *Context, frame *Frame, i int, t float64, w *Wo
 	speed := float64(f.p.I("speed"))
 	const py = 8
 	off := speed * t * py
-	for j, k := range f.idx {
+	idx, base := f.field(c, frame, i)
+	for j, k := range idx {
 		x, y := float64(int(k)%W), float64(int(k)/W)
-		b := float64(f.base[j])
+		b := float64(base[j])
 		// tall flame tongues: noise stretched vertically and scrolling up
 		nx, ny := x/sc, y/(sc*1.9)
 		warp := 0.6 * (periodicNoise(nx*0.5+7.3, ny*0.5+off*0.5, py/2, f.seed+3) - 0.5)
@@ -649,7 +650,7 @@ func (t *thunderLayer) Render(c *Context, frame *Frame, i int, t0 float64, w *Wo
 	if flash > 0 {
 		// the artwork itself lights up while a bolt is live
 		g := flash * str * 0.22
-		for k, a := range c.Stable {
+		for k, a := range frame.A {
 			if a < 0.05 {
 				continue
 			}
@@ -780,155 +781,6 @@ func (r *runesLayer) Render(c *Context, frame *Frame, i int, t float64, w *Worki
 		e *= borderFade(c.W, c.H, k%c.W, k/c.W, 20)
 		for ch := 0; ch < 3; ch++ {
 			L.add(k, ch, e*str*r.color.V[ch])
-		}
-	}
-}
-
-// ---- meteors -----------------------------------------------------------------
-
-type meteorParticle struct {
-	phase, speed, x0, y0, dx, dy, length, width float64
-}
-
-type meteorLayer struct {
-	p       Params
-	color   Color
-	meteors []meteorParticle
-}
-
-func (m *meteorLayer) Prepare(c *Context, p Params, rng *RNG) error {
-	m.p, m.color = p, c.Color(p.S("color"))
-	n := p.I("count")
-	m.meteors = make([]meteorParticle, n)
-	ang := p.F("angle") * math.Pi / 180
-	for i := range m.meteors {
-		a := ang + rng.Uniform(-0.35, 0.35)
-		x0 := rng.Uniform(-0.35, 0.8) * float64(c.W)
-		y0 := rng.Uniform(-0.45, 0.15) * float64(c.H)
-		m.meteors[i] = meteorParticle{phase: rng.Random(), speed: 1, x0: x0, y0: y0,
-			dx: math.Cos(a) * float64(c.W) * 1.5, dy: math.Sin(a) * float64(c.H) * 1.5,
-			length: p.F("length") * rng.Uniform(0.6, 1.3), width: p.F("width")}
-	}
-	return nil
-}
-
-func (m *meteorLayer) Render(c *Context, frame *Frame, i int, t float64, w *Working) {
-	L := w.Light()
-	speed := float64(m.p.I("speed"))
-	str, ang := m.p.F("strength"), m.p.F("angle")*math.Pi/180
-	for j, q := range m.meteors {
-		u := phase01(speed*t + q.phase)
-		env := math.Pow(math.Sin(math.Pi*u), 0.7)
-		if env < 0.02 {
-			continue
-		}
-		x := q.x0 + q.dx*u
-		y := q.y0 + q.dy*u
-		ln := q.length * (0.5 + 0.5*env)
-		tx, ty := x-math.Cos(ang)*ln, y-math.Sin(ang)*ln
-		streakLine(L, tx, ty, x, y, q.width, m.color.V, env*str*0.8)
-		stampOriented(L, x, y, ang, q.width*2.4, q.width*1.4, m.color.V, env*str)
-		_ = j
-	}
-}
-
-// ---- drop pillars --------------------------------------------------------------
-
-type beamPillar struct {
-	x, w, phase float64
-	sparks      []hypePoint // x offset in widths, phase
-}
-
-type beamLayer struct {
-	p       Params
-	color   Color
-	base    float64
-	pillars []beamPillar
-}
-
-func (b *beamLayer) Prepare(c *Context, p Params, rng *RNG) error {
-	b.p, b.color = p, c.Color(p.S("color"))
-	n := p.I("count")
-	cx, _ := centerOf(c)
-	half := float64(c.BX1-c.BX0) * 0.5 * p.F("spread")
-	b.base = math.Min(float64(c.H-1)-6, float64(c.BY1)-float64(c.BY1-c.BY0)*0.12)
-	b.pillars = make([]beamPillar, n)
-	for i := range b.pillars {
-		u := 0.0
-		if n > 1 {
-			u = float64(i)/float64(n-1)*2 - 1
-		}
-		// the middle pillar is the widest, like a drop of the best quality
-		wf := 1 - 0.35*math.Abs(u)
-		pl := beamPillar{x: cx + u*half, w: p.F("width") * wf, phase: rng.Random()}
-		for s := 0; s < p.I("sparks"); s++ {
-			pl.sparks = append(pl.sparks, hypePoint{rng.Uniform(-0.7, 0.7), rng.Random()})
-		}
-		b.pillars[i] = pl
-	}
-	return nil
-}
-
-func (b *beamLayer) Render(c *Context, frame *Frame, i int, t float64, w *Working) {
-	L := w.Light()
-	str := b.p.F("strength")
-	speed := float64(b.p.I("speed"))
-	pulse := b.p.F("pulse")
-	white := [3]float64{1, 1, 1}
-	top := 0.0
-	height := math.Max(1, b.base-top)
-	for _, pl := range b.pillars {
-		breath := 1 - pulse*0.5*(1+math.Cos(tau*(t+pl.phase)))
-		g := str * breath
-		reach := pl.w * 3.2
-		x0, x1 := max(0, int(pl.x-reach)), min(c.W-1, int(pl.x+reach)+1)
-		for y := 0; y < c.H; y++ {
-			fy := float64(y)
-			// fade in at the top of the canvas, solid down to the base, then
-			// a short soft end under the base
-			v := smoothstep01(fy / (float64(c.H) * 0.22))
-			if fy > b.base {
-				q := (fy - b.base) / 6
-				v *= math.Exp(-q * q)
-			}
-			if v < 1e-3 {
-				continue
-			}
-			rel := (b.base - fy) / height // 0 at base, 1 at top
-			// bright at the base, a little thinner and dimmer upward
-			wy := pl.w * (1 - 0.25*max(0, rel))
-			flow := 0.82 + 0.18*math.Sin(tau*(fy/18+speed*t+pl.phase))
-			for x := x0; x <= x1; x++ {
-				dx := float64(x) - pl.x
-				q1 := dx / (wy * 0.12)
-				q2 := dx / (wy * 0.55)
-				q3 := dx / (wy * 1.3)
-				core := math.Exp(-q1 * q1)
-				// flat-topped body so the pillar reads as a solid column
-				q2s := q2 * q2
-				body := math.Exp(-q2s*q2s*q2s) * flow * 1.3
-				glow := math.Exp(-q3*q3) * 0.6
-				// behind the artwork: the title stays readable over the pillar
-				e := v * g * (1 - 0.2*max(0, rel)) * (1 - 0.95*float64(c.Stable[y*c.W+x]))
-				if e*(core+body+glow) < 1e-4 {
-					continue
-				}
-				k := y*c.W + x
-				for ch := 0; ch < 3; ch++ {
-					L.add(k, ch, e*(core*0.6*white[ch]+(body+glow)*b.color.V[ch]))
-				}
-			}
-		}
-		// ground disc where the pillar lands
-		// small landing flare; wide discs merged into one hard horizontal bar
-		stampOriented(L, pl.x, b.base, 0, pl.w*0.42, pl.w*0.26, b.color.V, g*0.35)
-		stampOriented(L, pl.x, b.base, 0, pl.w*0.16, pl.w*0.12, white, g*0.35)
-		for _, sp := range pl.sparks {
-			u := phase01(speed*t + sp.y)
-			y := b.base - u*height*0.9
-			x := pl.x + sp.x*pl.w*(0.4+0.6*u)
-			env := math.Sin(math.Pi*u) * g
-			stampOriented(L, x, y, -math.Pi/2, 2.2, 0.7, white, env*0.9)
 		}
 	}
 }

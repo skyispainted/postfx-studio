@@ -27,25 +27,12 @@ func init() {
 type gildLayer struct {
 	p                 Params
 	dark, mid, bright [3]float64
-	shade             []float32 // -1 shadow .. +1 highlight from the bevel
-	lo, hi            float64   // subject luminance range used for the gradient
+	lo, hi            float64 // subject luminance range used for the gradient
 }
 
 func (g *gildLayer) RecolorPrepare(c *Context, p Params, _ *RNG) error {
 	g.p = p
 	g.dark, g.mid, g.bright = c.Color(p.S("dark")).V, c.Color(p.S("color")).V, c.Color(p.S("light")).V
-	W, H := c.W, c.H
-	// a rounded height field: distance inside the silhouette, capped
-	d := signedEdgeDistance(c.Stable, W, H, 0.5)
-	r := p.F("bevel_size")
-	h := make([]float32, W*H)
-	for k, v := range d {
-		if v < 0 {
-			x := math.Min(1, float64(-v)/r)
-			h[k] = float32(math.Sin(x * math.Pi / 2))
-		}
-	}
-	h = boxBlur3(h, W, H)
 	// map the subject's own luminance range onto the gradient, so a bright
 	// source does not land entirely in the pale highlight end
 	var lums []float64
@@ -62,20 +49,36 @@ func (g *gildLayer) RecolorPrepare(c *Context, p Params, _ *RNG) error {
 			g.lo, g.hi = 0, 1
 		}
 	}
-	g.shade = make([]float32, W*H)
-	// light from the upper left
+	return nil
+}
+
+// shade is the bevel lighting (-1 shadow .. +1 highlight) of the live
+// frame's silhouette, lit from the upper left.
+func (g *gildLayer) shade(c *Context, t float64) []float32 {
+	W, H := c.W, c.H
+	i, a := c.FrameAlphaAt(t)
+	d := c.FrameEdgeDist(i, a)
+	r := g.p.F("bevel_size")
+	h := make([]float32, W*H)
+	for k, v := range d {
+		if v < 0 {
+			x := math.Min(1, float64(-v)/r)
+			h[k] = float32(math.Sin(x * math.Pi / 2))
+		}
+	}
+	h = boxBlur3(h, W, H)
+	out := make([]float32, W*H)
 	lx, ly := -0.6, -0.8
 	for y := 1; y < H-1; y++ {
 		for x := 1; x < W-1; x++ {
 			k := y*W + x
 			gx := float64(h[k+1] - h[k-1])
 			gy := float64(h[k+W] - h[k-W])
-			// surface normal ~ (-gx, -gy, 1); dot with the light direction
 			s := (-gx*lx - gy*ly) * 2.2
-			g.shade[k] = float32(max(-1, min(1, s)))
+			out[k] = float32(max(-1, min(1, s)))
 		}
 	}
-	return nil
+	return out
 }
 
 func (g *gildLayer) Apply(c *Context, s *Surface, t float64) {
@@ -85,7 +88,7 @@ func (g *gildLayer) Apply(c *Context, s *Surface, t float64) {
 	}
 	con := g.p.F("contrast")
 	bev := g.p.F("bevel")
-	inLight := len(s.A) == len(g.shade)
+	shade := g.shade(c, t)
 	for k := range s.A {
 		if s.A[k] <= 0.002 {
 			continue
@@ -94,9 +97,7 @@ func (g *gildLayer) Apply(c *Context, s *Surface, t float64) {
 		l := 0.2126*r + 0.7152*gg + 0.0722*b
 		l = clamp01((l - g.lo) / (g.hi - g.lo))
 		l = clamp01(0.5 + (l-0.5)*con)
-		if inLight {
-			l = clamp01(l + bev*0.45*float64(g.shade[k]))
-		}
+		l = clamp01(l + bev*0.45*float64(shade[k]))
 		var m [3]float64
 		if l < 0.6 {
 			u := l / 0.6
@@ -111,8 +112,8 @@ func (g *gildLayer) Apply(c *Context, s *Surface, t float64) {
 				m[ch] = g.mid[ch] + (g.bright[ch]-g.mid[ch])*u
 			}
 		}
-		if inLight && g.shade[k] > 0 {
-			hl := bev * float64(g.shade[k]) * float64(g.shade[k]) * 0.5
+		if shade[k] > 0 {
+			hl := bev * float64(shade[k]) * float64(shade[k]) * 0.5
 			for ch := 0; ch < 3; ch++ {
 				m[ch] += (1 - m[ch]) * hl
 			}

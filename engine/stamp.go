@@ -9,12 +9,20 @@ type Light struct {
 	W, H  int
 	V     []float32
 	Scale float32 // per-layer track envelope; zero means 1
+	// Max makes add keep the brightest contribution instead of summing, for
+	// scratch buffers of overlapping shapes (feathers) that must not burn
+	// out to white where they overlap.
+	Max bool
 }
 
 func (l *Light) add(k int, c int, v float64) {
 	s := l.Scale
 	if s == 0 {
 		s = 1
+	}
+	if l.Max {
+		l.V[3*k+c] = max(l.V[3*k+c], float32(v*float64(s)))
+		return
 	}
 	l.V[3*k+c] = float32(float64(l.V[3*k+c]) + v*float64(s))
 }

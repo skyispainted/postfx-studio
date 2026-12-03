@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"sync"
 )
 
 const tau = 2.0 * math.Pi
@@ -52,6 +53,61 @@ type Context struct {
 	Hi   Color // float32 highlight colour
 
 	sweeps map[string]*SweepTiming
+
+	// per-frame silhouette distance, shared by the layers of one frame
+	distMu    sync.Mutex
+	dist      map[int][]float32
+	distOrder []int
+}
+
+// frameAt maps loop time back to the frame index (t = i/N).
+func (c *Context) frameAt(t float64) int {
+	i := int(math.Round(t*float64(c.N))) % c.N
+	if i < 0 {
+		i += c.N
+	}
+	return i
+}
+
+// FrameAlphaAt is the source alpha of the frame shown at loop time t, for
+// recolour layers (which are called with t only).
+func (c *Context) FrameAlphaAt(t float64) (int, []float32) {
+	i := c.frameAt(t)
+	p := c.Seq.Pix[i]
+	a := make([]float32, c.W*c.H)
+	for k := range a {
+		a[k] = float32(p[4*k+3]) / 255
+	}
+	return i, a
+}
+
+// FrameEdgeDist is signedEdgeDistance of frame i's own alpha (positive
+// outside).  Edge effects must follow the live frame: keying them to the
+// loop-mean alpha paints a static "ghost" of the average shape wherever the
+// artwork moves.  Results are cached for a few frames so the layers of one
+// frame share a single distance transform.
+func (c *Context) FrameEdgeDist(i int, a []float32) []float32 {
+	c.distMu.Lock()
+	if d, ok := c.dist[i]; ok {
+		c.distMu.Unlock()
+		return d
+	}
+	c.distMu.Unlock()
+	d := signedEdgeDistance(a, c.W, c.H, 0.5)
+	c.distMu.Lock()
+	defer c.distMu.Unlock()
+	if c.dist == nil {
+		c.dist = map[int][]float32{}
+	}
+	if _, ok := c.dist[i]; !ok {
+		c.dist[i] = d
+		c.distOrder = append(c.distOrder, i)
+		if len(c.distOrder) > 16 {
+			delete(c.dist, c.distOrder[0])
+			c.distOrder = c.distOrder[1:]
+		}
+	}
+	return d
 }
 
 // Color resolves a colour parameter: "tint", "hi" or "#rrggbb".

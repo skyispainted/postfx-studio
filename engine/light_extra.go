@@ -286,14 +286,18 @@ func centerOf(c *Context) (float64, float64) {
 type strokeLayer struct {
 	p     Params
 	color Color
-	band  []float32
 }
 
 func (s *strokeLayer) Prepare(c *Context, p Params, _ *RNG) error {
 	s.p, s.color = p, c.Color(p.S("color"))
+	return nil
+}
+
+func (s *strokeLayer) band(c *Context, f *Frame, i int) []float32 {
+	p := s.p
 	width := float64(max(1, p.I("width")))
 	sigma := 0.45 + width*p.F("softness")
-	dist := signedEdgeDistance(c.Stable, c.W, c.H, 0.5)
+	dist := c.FrameEdgeDist(i, f.A)
 	band := make([]float32, len(dist))
 	for k, d := range dist {
 		// A solid stroke from the edge outward, soft on the outside.  The
@@ -307,15 +311,14 @@ func (s *strokeLayer) Prepare(c *Context, p Params, _ *RNG) error {
 		}
 		band[k] = float32(math.Exp(-x * x))
 	}
-	s.band = boxBlur3(band, c.W, c.H)
-	return nil
+	return boxBlur3(band, c.W, c.H)
 }
 
 func (s *strokeLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
 	L := w.Light()
 	base := s.p.F("strength")
 	pulse := 1 + s.p.F("pulse")*math.Sin(tau*t)
-	for k, band := range s.band {
+	for k, band := range s.band(c, f, i) {
 		e := float64(band) * base * pulse
 		if e < 1e-4 {
 			continue
@@ -331,10 +334,10 @@ func (s *strokeLayer) Render(c *Context, f *Frame, i int, t float64, w *Working)
 type chaseLayer struct {
 	p     Params
 	color Color
-	// pixels near a closed outline: phase along that outline and falloff
-	idx  []int32
-	u    []float32
-	fall []float32
+	// phase along the nearest closed outline (of the loop-mean silhouette),
+	// for pixels within reach of it; -1 elsewhere.  Brightness comes from
+	// the live frame's edge at render time.
+	phase []float32
 }
 
 func silhouetteMask(stable []float32, W, H int, thr float32) []bool {
@@ -348,7 +351,6 @@ func silhouetteMask(stable []float32, W, H int, thr float32) []bool {
 
 func (s *chaseLayer) Prepare(c *Context, p Params, _ *RNG) error {
 	s.p, s.color = p, c.Color(p.S("color"))
-	s.idx, s.u, s.fall = nil, nil, nil
 	W, H := c.W, c.H
 	in := silhouetteMask(c.Stable, W, H, 0.5)
 	isEdge := make([]bool, W*H)
@@ -367,7 +369,8 @@ func (s *chaseLayer) Prepare(c *Context, p Params, _ *RNG) error {
 		}
 	}
 	size := p.F("size")
-	R := int(math.Ceil(size*3)) + 1
+	// reach past the band so a moving edge still finds a phase
+	R := int(math.Ceil(size*3)) + 8
 	best := make([]float32, W*H)
 	for k := range best {
 		best[k] = float32(math.Inf(1))
@@ -456,32 +459,37 @@ func (s *chaseLayer) Prepare(c *Context, p Params, _ *RNG) error {
 			}
 		}
 	}
-	sig2 := 2 * size * size
 	for k, dd := range best {
 		if math.IsInf(float64(dd), 1) {
-			continue
+			phase[k] = -1
 		}
-		f := math.Exp(-float64(dd) / sig2)
-		if f < 0.01 {
-			continue
-		}
-		s.idx = append(s.idx, int32(k))
-		s.u = append(s.u, phase[k])
-		s.fall = append(s.fall, float32(f))
 	}
+	s.phase = phase
 	return nil
 }
 
 func (s *chaseLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
-	if len(s.idx) == 0 {
+	if s.phase == nil {
 		return
 	}
 	L := w.Light()
 	n := s.p.I("count")
 	span := s.p.F("span")
 	str := s.p.F("strength")
-	for j, k := range s.idx {
-		u := float64(s.u[j])
+	size := s.p.F("size")
+	sig2 := 2 * size * size
+	d := c.FrameEdgeDist(i, f.A)
+	for k, ph := range s.phase {
+		if ph < 0 {
+			continue
+		}
+		// band one step inside the live edge
+		q := float64(d[k]) + 0.5
+		fall := math.Exp(-q * q / sig2)
+		if fall < 0.01 {
+			continue
+		}
+		u := float64(ph)
 		b := 0.0
 		for m := 0; m < n; m++ {
 			ph := t + float64(m)/float64(n) - u
@@ -492,12 +500,12 @@ func (s *chaseLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) 
 				b = math.Max(b, math.Pow(math.Sin(math.Pi*x), 2)*(0.35+0.65*(1-x)))
 			}
 		}
-		e := b * float64(s.fall[j]) * str
+		e := b * fall * str
 		if e < 1e-4 {
 			continue
 		}
 		for ch := 0; ch < 3; ch++ {
-			L.add(int(k), ch, e*s.color.V[ch])
+			L.add(k, ch, e*s.color.V[ch])
 		}
 	}
 }
@@ -550,7 +558,7 @@ func (r *ringLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
 				// soft radial envelope: continuous everywhere, so there is
 				// never a visible disc/sheet where the ring ends
 				e *= math.Exp(-math.Pow(dd/rad, 4))
-				e *= 1 - 0.55*float64(c.Stable[y*c.W+x])
+				e *= 1 - 0.55*float64(f.A[y*c.W+x])
 				kk := y*c.W + x
 				for ch := 0; ch < 3; ch++ {
 					L.add(kk, ch, e*r.color.V[ch])
@@ -645,7 +653,7 @@ func (r *raysLayer) Prepare(c *Context, p Params, _ *RNG) error {
 		r.phase[k] = float32(float64(n) * ang[k] / tau)
 		in := smoothstep01(q / (0.08 + inner))
 		out := 1 - smoothstep01((q-0.45)/0.5)
-		r.env[k] = float32(in * out * (1 - 0.5*float64(c.Stable[k])))
+		r.env[k] = float32(in * out)
 	}
 	r.lut = make([]float32, rayLUT)
 	for i := range r.lut {
@@ -665,7 +673,7 @@ func (r *raysLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
 		i0 := int(u)
 		fr := float32(u - float64(i0))
 		v := r.lut[i0]*(1-fr) + r.lut[(i0+1)%rayLUT]*fr
-		e := float64(v * r.env[k] * float32(str))
+		e := float64(v * r.env[k] * float32(str) * (1 - 0.5*f.A[k]))
 		if e < 1e-4 {
 			continue
 		}

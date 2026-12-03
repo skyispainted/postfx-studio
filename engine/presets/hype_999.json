@@ -1,6 +1,6 @@
 {
-  "name": "燃·一刀999",
-  "note": "能开的全开：赤金字、烈焰、光柱、冲击波、速度线、星芒、扫光、闪白",
+  "name": "燃·烈焰爆裂",
+  "note": "最浮夸的火焰版：鎏金焰字 + 轮廓爆燃 + 整圈烈焰 + 冲击波 + 扫光 + 星芒",
   "seed": 9,
   "rng": "layer",
   "edge": 0,
@@ -20,14 +20,14 @@
       }
     },
     {
-      "id": "beam",
-      "type": "beam",
+      "id": "fireball",
+      "type": "fireball",
       "enabled": true,
       "params": {
-        "count": 3,
-        "width": 30,
-        "strength": 0.9,
-        "color": "#ffb820"
+        "count": 2,
+        "phase": 0.0,
+        "size": 1.0,
+        "strength": 1.35
       }
     },
     {

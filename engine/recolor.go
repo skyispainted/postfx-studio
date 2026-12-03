@@ -244,24 +244,29 @@ func (c *chromaLayer) Apply(ctx *Context, s *Surface, t float64) {
 // ---- heat wave ----------------------------------------------------------------
 
 type heatLayer struct {
-	p      Params
-	weight []float32
+	p Params
 }
 
 func (h *heatLayer) RecolorPrepare(ctx *Context, p Params, _ *RNG) error {
 	h.p = p
-	reach := max(1, p.F("reach"))
-	dist := signedEdgeDistance(ctx.Stable, ctx.W, ctx.H, 0.5)
-	h.weight = make([]float32, len(dist))
+	return nil
+}
+
+// weight follows the live frame's edge (see FrameEdgeDist).
+func (h *heatLayer) weight(ctx *Context, t float64) []float32 {
+	reach := max(1, h.p.F("reach"))
+	i, a := ctx.FrameAlphaAt(t)
+	dist := ctx.FrameEdgeDist(i, a)
+	w := make([]float32, len(dist))
 	for k, d := range dist {
 		if d >= 0 {
-			h.weight[k] = 1
+			w[k] = 1
 			continue
 		}
 		x := -float64(d) / reach
-		h.weight[k] = float32(math.Exp(-x * x))
+		w[k] = float32(math.Exp(-x * x))
 	}
-	return nil
+	return w
 }
 
 func (h *heatLayer) Apply(ctx *Context, s *Surface, t float64) {
@@ -284,6 +289,7 @@ func (h *heatLayer) Apply(ctx *Context, s *Surface, t float64) {
 	na := make([]float32, n)
 	ph := float64(h.p.I("speed")) * t * tau
 	w := freq * tau
+	weight := h.weight(ctx, t)
 	for y := 0; y < H; y++ {
 		for x := 0; x < W; x++ {
 			k := y*W + x
@@ -291,8 +297,8 @@ func (h *heatLayer) Apply(ctx *Context, s *Surface, t float64) {
 			// Two broad, crossed waves avoid the row-by-row saw-tooth look.
 			wobble := math.Sin(fy*w+ph+0.8*math.Sin(fx*w*0.45-ph)) +
 				0.35*math.Sin(fy*w*1.9-ph+fx*w*0.25)
-			dx := amt * float64(h.weight[k]) * wobble / 1.35
-			dy := amt * 0.22 * float64(h.weight[k]) * math.Sin(fx*w*0.7-ph+fy*w*0.2)
+			dx := amt * float64(weight[k]) * wobble / 1.35
+			dy := amt * 0.22 * float64(weight[k]) * math.Sin(fx*w*0.7-ph+fy*w*0.2)
 			rr, gg, bb, aa := bilinear(pr, pg, pb, s.A, W, H, fx+dx, fy+dy)
 			// Layers may add coverage but never erase the artwork.  Where the
 			// wave pulls coverage away, keep the original colour underneath.

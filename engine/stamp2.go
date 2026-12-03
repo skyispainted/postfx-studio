@@ -22,12 +22,16 @@ func stampOriented(L *Light, x, y, angle, along, across float64, color [3]float6
 		dy := float64(yy) - y
 		for xx := x0; xx < x1; xx++ {
 			dx := float64(xx) - x
-			if dx*dx+dy*dy > rr*rr {
+			d2 := dx*dx + dy*dy
+			if d2 > rr*rr {
 				continue
 			}
 			u := dx*ca + dy*sa
 			v := -dx*sa + dy*ca
 			e := math.Exp(-(u*u)/a2-(v*v)/c2) + 0.35*math.Exp(-(u*u)/(4*a2*4)-(v*v)/(c2*0.16))
+			// The streak term is still bright at the stamp radius; fade
+			// the outer 40% so big stamps do not show a hard circular edge.
+			e *= smoothstep01((rr - math.Sqrt(d2)) / (0.4 * rr))
 			v2 := e * gain
 			k := yy*W + xx
 			for ch := 0; ch < 3; ch++ {

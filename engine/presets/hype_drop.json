@@ -1,6 +1,6 @@
 {
   "name": "燃·极品爆光",
-  "note": "冲天金光柱 + 落地冲击波 + 星芒 + 闪点：爆极品装备的感觉",
+  "note": "爆装感：鎏金字 + 轮廓火云 + 冲击波 + 星芒 + 闪点，不再在背景上放光柱",
   "seed": 9,
   "rng": "layer",
   "edge": 0,
@@ -20,14 +20,13 @@
       }
     },
     {
-      "id": "beam",
-      "type": "beam",
+      "id": "fireball",
+      "type": "fireball",
       "enabled": true,
       "params": {
-        "count": 3,
-        "width": 34,
-        "strength": 1.1,
-        "color": "#ffc928"
+        "count": 1,
+        "size": 0.75,
+        "strength": 1.0
       }
     },
     {
