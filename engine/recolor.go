@@ -68,8 +68,9 @@ func init() {
 		Help:       "边缘出现轻微的热浪波动，适合火焰 / 幻术",
 		NewRecolor: func() Recolor { return &heatLayer{} },
 		Params: []ParamSpec{
-			{Key: "amount", Label: "幅度", Type: "float", Min: 0, Max: 20, Step: 0.1, Default: 2.5},
-			{Key: "freq", Label: "波纹密度", Type: "float", Min: 0.02, Max: 0.5, Step: 0.01, Default: 0.12},
+			{Key: "amount", Label: "幅度", Type: "float", Min: 0, Max: 12, Step: 0.1, Default: 2.5},
+			{Key: "freq", Label: "波纹密度", Type: "float", Min: 0.005, Max: 0.12, Step: 0.001, Default: 0.025, Help: "每像素几道波；越小波纹越宽越柔和"},
+			{Key: "reach", Label: "作用宽度", Type: "float", Min: 1, Max: 40, Step: 0.5, Default: 6, Help: "从边缘往内多少像素受影响；主体中间保持清晰"},
 			{Key: "speed", Label: "每圈波动次数", Type: "int", Min: 1, Max: 6, Step: 1, Default: 2},
 		},
 	})
@@ -243,10 +244,25 @@ func (c *chromaLayer) Apply(ctx *Context, s *Surface, t float64) {
 // ---- heat wave ----------------------------------------------------------------
 
 type heatLayer struct {
-	p Params
+	p      Params
+	weight []float32
 }
 
-func (h *heatLayer) RecolorPrepare(_ *Context, p Params, _ *RNG) error { h.p = p; return nil }
+func (h *heatLayer) RecolorPrepare(ctx *Context, p Params, _ *RNG) error {
+	h.p = p
+	reach := max(1, p.F("reach"))
+	dist := signedEdgeDistance(ctx.Stable, ctx.W, ctx.H, 0.5)
+	h.weight = make([]float32, len(dist))
+	for k, d := range dist {
+		if d >= 0 {
+			h.weight[k] = 1
+			continue
+		}
+		x := -float64(d) / reach
+		h.weight[k] = float32(math.Exp(-x * x))
+	}
+	return nil
+}
 
 func (h *heatLayer) Apply(ctx *Context, s *Surface, t float64) {
 	amt, freq := h.p.F("amount"), h.p.F("freq")
@@ -254,27 +270,47 @@ func (h *heatLayer) Apply(ctx *Context, s *Surface, t float64) {
 		return
 	}
 	W, H := ctx.W, ctx.H
-	r, g, b, a := s.R, s.G, s.B, s.A
-	nr := make([]float32, len(r))
-	ng := make([]float32, len(r))
-	nb := make([]float32, len(r))
-	na := make([]float32, len(r))
+	n := W * H
+	pr := make([]float32, n)
+	pg := make([]float32, n)
+	pb := make([]float32, n)
+	for k := 0; k < n; k++ {
+		a := s.A[k]
+		pr[k], pg[k], pb[k] = s.R[k]*a, s.G[k]*a, s.B[k]*a
+	}
+	nr := make([]float32, n)
+	ng := make([]float32, n)
+	nb := make([]float32, n)
+	na := make([]float32, n)
 	ph := float64(h.p.I("speed")) * t * tau
+	w := freq * tau
 	for y := 0; y < H; y++ {
 		for x := 0; x < W; x++ {
-			dx := amt * math.Sin(float64(y)*freq*tau+ph)
-			dy := amt * 0.35 * math.Sin(float64(x)*freq*tau*1.7-ph)
-			rr, gg, bb, aa := bilinear(r, g, b, a, W, H, float64(x)+dx, float64(y)+dy)
 			k := y*W + x
-			nr[k], ng[k], nb[k], na[k] = float32(rr), float32(gg), float32(bb), float32(aa)
+			fx, fy := float64(x), float64(y)
+			// Two broad, crossed waves avoid the row-by-row saw-tooth look.
+			wobble := math.Sin(fy*w+ph+0.8*math.Sin(fx*w*0.45-ph)) +
+				0.35*math.Sin(fy*w*1.9-ph+fx*w*0.25)
+			dx := amt * float64(h.weight[k]) * wobble / 1.35
+			dy := amt * 0.22 * float64(h.weight[k]) * math.Sin(fx*w*0.7-ph+fy*w*0.2)
+			rr, gg, bb, aa := bilinear(pr, pg, pb, s.A, W, H, fx+dx, fy+dy)
+			// Layers may add coverage but never erase the artwork.  Where the
+			// wave pulls coverage away, keep the original colour underneath.
+			a0 := float64(s.A[k])
+			A := max(aa, a0)
+			fill := A - aa
+			rr += fill * float64(s.R[k])
+			gg += fill * float64(s.G[k])
+			bb += fill * float64(s.B[k])
+			na[k] = float32(A)
+			if A > 1e-6 {
+				nr[k], ng[k], nb[k] = float32(rr/A), float32(gg/A), float32(bb/A)
+			}
 		}
 	}
 	copy(s.R, nr)
 	copy(s.G, ng)
 	copy(s.B, nb)
-	for k := range na {
-		na[k] = max(na[k], s.A[k])
-	}
 	copy(s.A, na)
 	for k := range s.Lum {
 		s.Lum[k] = s.LuminanceAt(k)

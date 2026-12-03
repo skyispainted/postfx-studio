@@ -22,8 +22,8 @@ func init() {
 			{Key: "strength", Label: "强度", Type: "float", Min: 0, Max: 4, Step: 0.01, Default: 0.9},
 			{Key: "span", Label: "亮段长度", Type: "float", Min: 0.05, Max: 1, Step: 0.01, Default: 0.28, Help: "占整圈轮廓的比例"},
 			{Key: "count", Label: "每圈几段", Type: "int", Min: 1, Max: 4, Step: 1, Default: 1},
-			{Key: "step", Label: "光点间距", Type: "float", Min: 2, Max: 20, Step: 0.5, Default: 5},
-			{Key: "size", Label: "光点大小", Type: "float", Min: 0.3, Max: 6, Step: 0.1, Default: 1.1},
+			{Key: "size", Label: "光带粗细", Type: "float", Min: 0.3, Max: 6, Step: 0.1, Default: 1.1},
+			{Key: "min_len", Label: "忽略小轮廓", Type: "float", Min: 0, Max: 300, Step: 1, Default: 24, Help: "周长小于这个像素数的碎块不跑光"},
 			{Key: "color", Label: "颜色", Type: "color", Default: "hi"},
 		},
 		New: func() Layer { return &chaseLayer{} },
@@ -176,21 +176,105 @@ func invert32(a []float32) []float32 {
 	return out
 }
 
-// edgeDistance approximates distance to the silhouette edge in px (positive
-// inside, negative outside) from the stable alpha, for outline effects.
-func edgeDistance(stable []float32, W, H, width int) []float32 {
-	er := boxMin(stable, W, H, width)
-	di := invert32(boxMin(invert32(stable), W, H, width))
-	n := len(stable)
-	out := make([]float32, n)
-	for k := 0; k < n; k++ {
-		out[k] = float32(float64(di[k]-er[k]) * float64(width) * 0.5)
+// signedEdgeDistance is the Euclidean distance in px to the silhouette edge,
+// positive outside and negative inside.  The silhouette is the stable alpha,
+// lightly smoothed, thresholded at thr.  Soft glows and codec noise inside the
+// artwork therefore do not create false edges.
+func signedEdgeDistance(stable []float32, W, H int, thr float32) []float32 {
+	n := W * H
+	smooth := boxBlur3(stable, W, H)
+	in := make([]bool, n)
+	for k, v := range smooth {
+		in[k] = v >= thr
 	}
-	// normalise to [-width, width] using the alpha ramp itself
-	for k := 0; k < n; k++ {
-		out[k] = (stable[k]-er[k])/max(1e-4, di[k]-er[k])*float32(width*2) - float32(width)
+	toIn := squaredDistance(in, W, H, true)
+	toOut := squaredDistance(in, W, H, false)
+	out := make([]float32, n)
+	for k := range out {
+		if in[k] {
+			out[k] = -float32(math.Sqrt(toOut[k]) - 0.5)
+		} else {
+			out[k] = float32(math.Sqrt(toIn[k]) - 0.5)
+		}
 	}
 	return out
+}
+
+func boxBlur3(src []float32, W, H int) []float32 {
+	out := make([]float32, len(src))
+	for y := 0; y < H; y++ {
+		for x := 0; x < W; x++ {
+			var sum float32
+			var count float32
+			for yy := max(0, y-1); yy <= min(H-1, y+1); yy++ {
+				for xx := max(0, x-1); xx <= min(W-1, x+1); xx++ {
+					sum += src[yy*W+xx]
+					count++
+				}
+			}
+			out[y*W+x] = sum / count
+		}
+	}
+	return out
+}
+
+// squaredDistance returns the squared distance to the nearest pixel where
+// mask == target.  It uses Felzenszwalb and Huttenlocher's separable EDT.
+func squaredDistance(mask []bool, W, H int, target bool) []float64 {
+	const inf = 1e20
+	n := W * H
+	tmp := make([]float64, n)
+	out := make([]float64, n)
+	col := make([]float64, max(W, H))
+	res := make([]float64, max(W, H))
+	for x := 0; x < W; x++ {
+		for y := 0; y < H; y++ {
+			if mask[y*W+x] == target {
+				col[y] = 0
+			} else {
+				col[y] = inf
+			}
+		}
+		edt1D(col[:H], res[:H])
+		for y := 0; y < H; y++ {
+			tmp[y*W+x] = res[y]
+		}
+	}
+	for y := 0; y < H; y++ {
+		copy(col[:W], tmp[y*W:(y+1)*W])
+		edt1D(col[:W], res[:W])
+		copy(out[y*W:(y+1)*W], res[:W])
+	}
+	return out
+}
+
+func edt1D(f, d []float64) {
+	n := len(f)
+	v := make([]int, n)
+	z := make([]float64, n+1)
+	k := 0
+	z[0], z[1] = math.Inf(-1), math.Inf(1)
+	intersect := func(q, p int) float64 {
+		return ((f[q] + float64(q*q)) - (f[p] + float64(p*p))) / float64(2*q-2*p)
+	}
+	for q := 1; q < n; q++ {
+		s := intersect(q, v[k])
+		for s <= z[k] {
+			k--
+			s = intersect(q, v[k])
+		}
+		k++
+		v[k] = q
+		z[k], z[k+1] = s, math.Inf(1)
+	}
+	k = 0
+	for q := 0; q < n; q++ {
+		for z[k+1] < float64(q) {
+			k++
+		}
+		dq := float64(q - v[k])
+		d[q] = dq*dq + f[v[k]]
+	}
 }
 
 func centerOf(c *Context) (float64, float64) {
@@ -202,30 +286,35 @@ func centerOf(c *Context) (float64, float64) {
 type strokeLayer struct {
 	p     Params
 	color Color
-	dist  []float32
-	mask  []float32
+	band  []float32
 }
 
 func (s *strokeLayer) Prepare(c *Context, p Params, _ *RNG) error {
 	s.p, s.color = p, c.Color(p.S("color"))
-	s.dist = edgeDistance(c.Stable, c.W, c.H, p.I("width"))
-	s.mask = c.Stable
+	width := float64(max(1, p.I("width")))
+	sigma := 0.45 + width*p.F("softness")
+	dist := signedEdgeDistance(c.Stable, c.W, c.H, 0.5)
+	band := make([]float32, len(dist))
+	for k, d := range dist {
+		// A solid stroke from the edge outward, with soft falloff on both sides.
+		x := 0.0
+		if float64(d) < -0.5 {
+			x = (-0.5 - float64(d)) / sigma
+		} else if float64(d) > width-0.5 {
+			x = (float64(d) - (width - 0.5)) / sigma
+		}
+		band[k] = float32(math.Exp(-x * x))
+	}
+	s.band = boxBlur3(band, c.W, c.H)
 	return nil
 }
 
 func (s *strokeLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
 	L := w.Light()
-	soft, width, base := s.p.F("softness"), float64(s.p.I("width")), s.p.F("strength")
+	base := s.p.F("strength")
 	pulse := 1 + s.p.F("pulse")*math.Sin(tau*t)
-	for k, d := range s.dist {
-		a := float64(s.mask[k])
-		if a < 0.01 {
-			continue
-		}
-		// band around the edge; fades smoothly to both sides
-		x := math.Abs(float64(d)) / (width * soft)
-		band := math.Exp(-x * x)
-		e := band * (0.2 + 0.8*math.Sqrt(a)) * base * pulse
+	for k, band := range s.band {
+		e := float64(band) * base * pulse
 		if e < 1e-4 {
 			continue
 		}
@@ -237,102 +326,177 @@ func (s *strokeLayer) Render(c *Context, f *Frame, i int, t float64, w *Working)
 
 // ---- outline chase ------------------------------------------------------------
 
-type boundaryPoint struct{ x, y, s float64 }
 type chaseLayer struct {
 	p     Params
 	color Color
-	pts   []boundaryPoint
-	total float64
+	// pixels near a closed outline: phase along that outline and falloff
+	idx  []int32
+	u    []float32
+	fall []float32
+}
+
+func silhouetteMask(stable []float32, W, H int, thr float32) []bool {
+	smooth := boxBlur3(stable, W, H)
+	in := make([]bool, len(smooth))
+	for k, v := range smooth {
+		in[k] = v >= thr
+	}
+	return in
 }
 
 func (s *chaseLayer) Prepare(c *Context, p Params, _ *RNG) error {
 	s.p, s.color = p, c.Color(p.S("color"))
-	// a solid outline: one step inside the silhouette, walked in raster order
-	var pts [][2]float64
-	for y := 1; y < c.H-1; y++ {
-		for x := 1; x < c.W-1; x++ {
-			k := y*c.W + x
-			if c.Stable[k] < 0.5 {
+	s.idx, s.u, s.fall = nil, nil, nil
+	W, H := c.W, c.H
+	in := silhouetteMask(c.Stable, W, H, 0.5)
+	isEdge := make([]bool, W*H)
+	var edges []int
+	for y := 0; y < H; y++ {
+		for x := 0; x < W; x++ {
+			k := y*W + x
+			if !in[k] {
 				continue
 			}
-			if c.Stable[k-c.W] < 0.05 || c.Stable[k+c.W] < 0.05 ||
-				c.Stable[k-1] < 0.05 || c.Stable[k+1] < 0.05 {
-				pts = append(pts, [2]float64{float64(x), float64(y)})
+			if x == 0 || y == 0 || x == W-1 || y == H-1 ||
+				!in[k-1] || !in[k+1] || !in[k-W] || !in[k+W] {
+				isEdge[k] = true
+				edges = append(edges, k)
 			}
 		}
 	}
-	if len(pts) == 0 {
-		return nil
+	size := p.F("size")
+	R := int(math.Ceil(size*3)) + 1
+	best := make([]float32, W*H)
+	for k := range best {
+		best[k] = float32(math.Inf(1))
 	}
-	// order roughly along the outline: nearest-neighbour walk from the first
-	used := make([]bool, len(pts))
-	cur := 0
-	used[0] = true
-	order := []int{0}
-	for len(order) < len(pts) {
-		best, bd := -1, math.Inf(1)
-		for j, q := range pts {
-			if used[j] {
-				continue
-			}
-			dx, dy := q[0]-pts[cur][0], q[1]-pts[cur][1]
-			if d := dx*dx + dy*dy; d < bd {
-				best, bd = j, d
-			}
-			if bd < 2.5 {
-				break
+	phase := make([]float32, W*H)
+	seen := make([]bool, W*H)
+	minLen := p.F("min_len")
+	var nb = [8][2]int{{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1}, {-1, -1}, {1, -1}}
+	for _, start := range edges {
+		if seen[start] {
+			continue
+		}
+		// collect one 8-connected outline
+		comp := []int{start}
+		seen[start] = true
+		for q := 0; q < len(comp); q++ {
+			x, y := comp[q]%W, comp[q]/W
+			for _, d := range nb {
+				xx, yy := x+d[0], y+d[1]
+				if xx < 0 || yy < 0 || xx >= W || yy >= H {
+					continue
+				}
+				k := yy*W + xx
+				if isEdge[k] && !seen[k] {
+					seen[k] = true
+					comp = append(comp, k)
+				}
 			}
 		}
-		if best < 0 {
-			break
+		// walk it: prefer touching neighbours, else jump to the nearest left
+		used := map[int]bool{comp[0]: true}
+		order := []int{comp[0]}
+		cur := comp[0]
+		for len(order) < len(comp) {
+			next := -1
+			x, y := cur%W, cur/W
+			for _, d := range nb {
+				xx, yy := x+d[0], y+d[1]
+				if xx < 0 || yy < 0 || xx >= W || yy >= H {
+					continue
+				}
+				k := yy*W + xx
+				if isEdge[k] && !used[k] {
+					next = k
+					break
+				}
+			}
+			if next < 0 {
+				bd := math.Inf(1)
+				for _, k := range comp {
+					if used[k] {
+						continue
+					}
+					dx, dy := float64(k%W-x), float64(k/W-y)
+					if dd := dx*dx + dy*dy; dd < bd {
+						next, bd = k, dd
+					}
+				}
+			}
+			used[next] = true
+			order = append(order, next)
+			cur = next
 		}
-		used[best] = true
-		order = append(order, best)
-		cur = best
-	}
-	s.pts = nil
-	acc := 0.0
-	for n, j := range order {
-		if n > 0 {
-			dx, dy := pts[j][0]-pts[order[n-1]][0], pts[j][1]-pts[order[n-1]][1]
-			acc += math.Hypot(dx, dy)
+		acc := make([]float64, len(order))
+		for j := 1; j < len(order); j++ {
+			a, b := order[j-1], order[j]
+			acc[j] = acc[j-1] + math.Hypot(float64(a%W-b%W), float64(a/W-b/W))
 		}
-		s.pts = append(s.pts, boundaryPoint{pts[j][0], pts[j][1], acc})
+		first, last := order[0], order[len(order)-1]
+		total := acc[len(acc)-1] + math.Hypot(float64(first%W-last%W), float64(first/W-last/W))
+		if total < math.Max(minLen, 3) {
+			continue
+		}
+		for j, k := range order {
+			px, py := k%W, k/W
+			u := float32(acc[j] / total)
+			for yy := max(0, py-R); yy <= min(H-1, py+R); yy++ {
+				for xx := max(0, px-R); xx <= min(W-1, px+R); xx++ {
+					dx, dy := float32(xx-px), float32(yy-py)
+					dd := dx*dx + dy*dy
+					q := yy*W + xx
+					if dd < best[q] {
+						best[q], phase[q] = dd, u
+					}
+				}
+			}
+		}
 	}
-	s.total = acc
+	sig2 := 2 * size * size
+	for k, dd := range best {
+		if math.IsInf(float64(dd), 1) {
+			continue
+		}
+		f := math.Exp(-float64(dd) / sig2)
+		if f < 0.01 {
+			continue
+		}
+		s.idx = append(s.idx, int32(k))
+		s.u = append(s.u, phase[k])
+		s.fall = append(s.fall, float32(f))
+	}
 	return nil
 }
 
 func (s *chaseLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
-	L := w.Light()
-	if s.total <= 0 {
+	if len(s.idx) == 0 {
 		return
 	}
+	L := w.Light()
 	n := s.p.I("count")
-	step := s.p.F("step")
 	span := s.p.F("span")
-	for j, q := range s.pts {
-		// one dot per ~step px of outline; cheap and looks continuous
-		if j > 0 {
-			prev := s.pts[j-1]
-			if math.Hypot(q.x-prev.x, q.y-prev.y) < step*0.5 {
-				continue
-			}
-		}
-		u := q.s / s.total
+	str := s.p.F("strength")
+	for j, k := range s.idx {
+		u := float64(s.u[j])
 		b := 0.0
-		for k := 0; k < n; k++ {
-			ph := math.Mod(t+float64(k)/float64(n)-u, 1.0)
+		for m := 0; m < n; m++ {
+			ph := t + float64(m)/float64(n) - u
+			ph -= math.Floor(ph)
 			if ph < span {
-				v := math.Sin(math.Pi * ph / span)
-				b = math.Max(b, v)
+				// bright head, softer tail
+				x := ph / span
+				b = math.Max(b, math.Pow(math.Sin(math.Pi*x), 2)*(0.35+0.65*(1-x)))
 			}
 		}
-		if b < 0.01 {
+		e := b * float64(s.fall[j]) * str
+		if e < 1e-4 {
 			continue
 		}
-		stampOriented(L, q.x, q.y, 0, s.p.F("size")*1.4, s.p.F("size")*0.9,
-			s.color.V, s.p.F("strength")*b*0.7)
+		for ch := 0; ch < 3; ch++ {
+			L.add(int(k), ch, e*s.color.V[ch])
+		}
 	}
 }
 
@@ -368,9 +532,11 @@ func (r *ringLayer) Render(c *Context, f *Frame, i int, t float64, w *Working) {
 		if env < 1e-3 {
 			continue
 		}
-		inner, outer := rr-width, rr+width
-		for y := max(0, int(r.cy-outer/aspect)-1); y <= min(c.H-1, int(r.cy+outer/aspect)+1); y++ {
-			for x := max(0, int(r.cx-outer)-1); x <= min(c.W-1, int(r.cx+outer)+1); x++ {
+		// dx is divided by aspect below, so the ellipse spans outer*aspect
+		// horizontally and outer vertically.  Three widths reaches exp(-9).
+		inner, outer := rr-3*width, rr+3*width
+		for y := max(0, int(r.cy-outer)-1); y <= min(c.H-1, int(r.cy+outer)+1); y++ {
+			for x := max(0, int(r.cx-outer*aspect)-1); x <= min(c.W-1, int(r.cx+outer*aspect)+1); x++ {
 				dx := (float64(x) - r.cx) / aspect
 				dy := float64(y) - r.cy
 				dd := math.Hypot(dx, dy)
@@ -456,7 +622,10 @@ func (r *raysLayer) Prepare(c *Context, p Params, _ *RNG) error {
 	cx, cy := centerOf(c)
 	n := p.I("rays")
 	sharp, inner := p.F("sharpness"), p.F("inner")
-	maxR := 0.5
+	// q = 1 where the ellipse touches the nearest canvas side, so the rays
+	// fade out before they can be cut by the rectangular canvas.
+	rx := math.Max(1, math.Min(cx, float64(c.W-1)-cx))
+	ry := math.Max(1, math.Min(cy, float64(c.H-1)-cy))
 	ang := make([]float64, c.W*c.H)
 	rad := make([]float64, c.W*c.H)
 	for y := 0; y < c.H; y++ {
@@ -464,16 +633,17 @@ func (r *raysLayer) Prepare(c *Context, p Params, _ *RNG) error {
 			dx, dy := float64(x)-cx, float64(y)-cy
 			k := y*c.W + x
 			ang[k] = math.Atan2(dy, dx)
-			rad[k] = math.Hypot(dx, dy)
-			maxR = math.Max(maxR, rad[k])
+			rad[k] = math.Hypot(dx/rx, dy/ry)
 		}
 	}
 	r.phase = make([]float32, len(ang))
 	r.env = make([]float32, len(ang))
 	for k := range ang {
-		rr := rad[k] / maxR
+		q := rad[k]
 		r.phase[k] = float32(float64(n) * ang[k] / tau)
-		r.env[k] = float32(rr * math.Min(1, rr/0.25*(1-inner)+inner) * (1 - 0.5*float64(c.Stable[k])))
+		in := smoothstep01(q / (0.08 + inner))
+		out := 1 - smoothstep01((q-0.45)/0.5)
+		r.env[k] = float32(in * out * (1 - 0.5*float64(c.Stable[k])))
 	}
 	r.lut = make([]float32, rayLUT)
 	for i := range r.lut {
