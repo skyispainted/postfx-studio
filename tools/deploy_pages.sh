@@ -29,6 +29,9 @@ git -C "$dir" remote set-url origin "$remote"
 for f in index.html app.js style.css engine.js; do
   cp "web/$f" "$dir/$f"
 done
+for f in README.md LICENSE THIRD_PARTY_NOTICES.md; do
+  cp "$f" "$dir/$f"
+done
 touch "$dir/.nojekyll"
 
 git -C "$dir" add -A
