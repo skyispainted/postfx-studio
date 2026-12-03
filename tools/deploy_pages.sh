@@ -26,9 +26,14 @@ if [ ! -d "$dir/.git" ]; then
 fi
 git -C "$dir" remote set-url origin "$remote"
 
-for f in index.html ui.js app.js studio-media.js style.css engine.js; do
+for f in ui.js app.js studio-media.js style.css engine.js; do
   cp "web/$f" "$dir/$f"
 done
+# Version the asset URLs so browsers fetch the new engine after a deploy
+# instead of running a cached one.
+ver="$(git rev-parse --short HEAD)"
+sed -E "s/(src|href)=\"(engine\.js|ui\.js|app\.js|studio-media\.js|style\.css)\"/\1=\"\2?v=$ver\"/g" \
+  web/index.html > "$dir/index.html"
 for f in README.md LICENSE THIRD_PARTY_NOTICES.md; do
   cp "$f" "$dir/$f"
 done
