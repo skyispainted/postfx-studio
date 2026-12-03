@@ -1,0 +1,55 @@
+{
+  "name": "组合·冰雪",
+  "note": "冷调 + 雪 + 镜头光斑",
+  "seed": 7,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "tint",
+      "type": "tint",
+      "enabled": true,
+      "params": {
+        "hue": -58,
+        "sat": 0.92,
+        "val": 1.12
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.2,
+        "color": "#bfe4ff"
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "strength": 0.55,
+        "color": "#dff4ff"
+      }
+    },
+    {
+      "id": "snow",
+      "type": "snow",
+      "enabled": true,
+      "params": {
+        "count": 34,
+        "strength": 0.85
+      }
+    },
+    {
+      "id": "ghosts",
+      "type": "ghosts",
+      "enabled": true,
+      "params": {
+        "brightness": 0.25
+      }
+    }
+  ]
+}

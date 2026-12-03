@@ -1,0 +1,84 @@
+{
+  "name": "档位2",
+  "note": "postfx_title.py --level 2",
+  "seed": 209,
+  "rng": "shared",
+  "edge": 14,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "sweep",
+      "type": "sweep",
+      "enabled": true,
+      "params": {
+        "strength": 0.55,
+        "count": 1,
+        "width": 9,
+        "slope": 0.45,
+        "travel": 0.5,
+        "trail": 0.5,
+        "color": "#ffffff"
+      }
+    },
+    {
+      "id": "rim",
+      "type": "rim",
+      "enabled": true,
+      "params": {
+        "strength": 0.25,
+        "offset": 2,
+        "blur": 0.6,
+        "flicker": 0.2,
+        "color": "hi"
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.16,
+        "radius": 3.5,
+        "wide": 0.0,
+        "wide_radius": 10,
+        "pulse": 0.15,
+        "inner": 0.6,
+        "color": "tint"
+      }
+    },
+    {
+      "id": "sparkles",
+      "type": "sparkles",
+      "enabled": true,
+      "params": {
+        "count": 5,
+        "brightness": 1.1,
+        "size_min": 0.7,
+        "size_max": 1.2,
+        "ray_min": 4,
+        "ray_max": 9,
+        "diag": 0.0,
+        "speed": 3,
+        "sharp": 4,
+        "threshold": 70,
+        "color": "hi"
+      }
+    },
+    {
+      "id": "motes",
+      "type": "motes",
+      "enabled": true,
+      "params": {
+        "count": 6,
+        "brightness": 0.9,
+        "size_min": 0.5,
+        "size_max": 1.1,
+        "above": 18,
+        "below": 14,
+        "sway": 4,
+        "speed": 2,
+        "color": "tint"
+      }
+    }
+  ]
+}

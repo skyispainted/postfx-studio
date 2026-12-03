@@ -1,0 +1,54 @@
+{
+  "name": "组合·流光",
+  "note": "颜色流动 + 轮廓流光 + 外发光 + 闪点",
+  "seed": 7,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "flow",
+      "type": "flow",
+      "enabled": true,
+      "params": {
+        "amount": 55,
+        "width": 110,
+        "speed": 1
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "width": 1,
+        "strength": 0.55
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.18,
+        "wide": 0.06
+      }
+    },
+    {
+      "id": "chase",
+      "type": "chase",
+      "enabled": true,
+      "params": {
+        "strength": 1.1
+      }
+    },
+    {
+      "id": "sparkles",
+      "type": "sparkles",
+      "enabled": true,
+      "params": {
+        "count": 10
+      }
+    }
+  ]
+}

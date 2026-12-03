@@ -1,0 +1,63 @@
+{
+  "name": "组合·仙气",
+  "note": "冷色 + 描边 + 神光 + 环绕光尘 + 雪",
+  "seed": 7,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "tint",
+      "type": "tint",
+      "enabled": true,
+      "params": {
+        "hue": -25,
+        "sat": 1.05,
+        "val": 1.06
+      }
+    },
+    {
+      "id": "rays",
+      "type": "rays",
+      "enabled": true,
+      "params": {
+        "strength": 0.3
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "strength": 0.5
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.16,
+        "wide": 0.08
+      }
+    },
+    {
+      "id": "orbit",
+      "type": "orbit",
+      "enabled": true,
+      "params": {
+        "count": 46,
+        "strength": 0.9
+      }
+    },
+    {
+      "id": "snow",
+      "type": "snow",
+      "enabled": true,
+      "params": {
+        "count": 24,
+        "strength": 0.7
+      }
+    }
+  ]
+}

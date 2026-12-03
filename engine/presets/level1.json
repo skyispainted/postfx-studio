@@ -1,0 +1,68 @@
+{
+  "name": "档位1",
+  "note": "postfx_title.py --level 1",
+  "seed": 108,
+  "rng": "shared",
+  "edge": 14,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "sweep",
+      "type": "sweep",
+      "enabled": true,
+      "params": {
+        "strength": 0.45,
+        "count": 1,
+        "width": 9,
+        "slope": 0.45,
+        "travel": 0.5,
+        "trail": 0.5,
+        "color": "#ffffff"
+      }
+    },
+    {
+      "id": "rim",
+      "type": "rim",
+      "enabled": true,
+      "params": {
+        "strength": 0.2,
+        "offset": 2,
+        "blur": 0.6,
+        "flicker": 0.2,
+        "color": "hi"
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.1,
+        "radius": 3.5,
+        "wide": 0.0,
+        "wide_radius": 10,
+        "pulse": 0.1,
+        "inner": 0.6,
+        "color": "tint"
+      }
+    },
+    {
+      "id": "sparkles",
+      "type": "sparkles",
+      "enabled": true,
+      "params": {
+        "count": 3,
+        "brightness": 1.1,
+        "size_min": 0.7,
+        "size_max": 1.2,
+        "ray_min": 4,
+        "ray_max": 8,
+        "diag": 0.0,
+        "speed": 3,
+        "sharp": 4,
+        "threshold": 70,
+        "color": "hi"
+      }
+    }
+  ]
+}

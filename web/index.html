@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PostFX Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">PostFX Studio</div>
+  <div class="group">
+    <button id="btnOpen" title="选择一个装着序列帧 PNG 的文件夹（也可以把文件夹拖进来）">打开序列…</button>
+    <button id="btnReopen" hidden></button>
+    <span id="seqInfo" class="muted">未载入序列</span>
+  </div>
+  <div class="group">
+    <label>预设 <select id="presetSel"></select></label>
+    <span id="dirtyMark" class="dirty" hidden title="有未保存的修改">●</span>
+    <button id="btnSave">保存</button>
+    <button id="btnSaveAs">另存为…</button>
+    <button id="btnDelete">删除</button>
+    <button id="btnImport" title="从 JSON 文件导入预设">导入</button>
+    <button id="btnExportJson" title="把当前预设下载为 JSON">导出 JSON</button>
+    <button id="btnPresetDir" title="关联一个文件夹，保存预设时同时写 <名称>.json 进去（make_asset.py 可直接读取）">预设文件夹…</button>
+  </div>
+  <div class="group right">
+    <button id="btnExport" class="primary" title="按当前预设渲染整段，写到 序列目录/postfx_<预设名>/">导出帧</button>
+  </div>
+</header>
+
+<main>
+  <aside id="left">
+    <div class="panel-title">图层 <span class="muted small">（自上而下叠加，可拖动排序）</span></div>
+    <ul id="layerList"></ul>
+    <div class="add-row">
+      <select id="addType"></select>
+      <button id="btnAdd">+ 添加图层</button>
+    </div>
+    <div class="panel-title" id="paramTitle"></div>
+    <div id="paramHelp" class="muted small"></div>
+    <div id="params"></div>
+  </aside>
+
+  <section id="stage">
+    <div id="viewport">
+      <div id="bgLayer"></div>
+      <canvas id="view"></canvas>
+      <div id="hint">
+        <p>把装着序列帧 PNG 的<b>文件夹</b>拖到这里，或点左上角「打开序列…」</p>
+        <p class="muted small">PNG 按文件名里的数字排序，以 _ 开头的文件忽略。原图只读，导出写到子目录 postfx_&lt;预设名&gt;/。</p>
+      </div>
+    </div>
+    <div id="transport">
+      <button id="btnPlay" title="空格">⏸</button>
+      <input id="frameSlider" type="range" min="0" max="0" value="0">
+      <span id="frameLabel" class="mono">0/0</span>
+      <label>帧率 <input id="fps" type="number" min="1" max="60" step="1" value="15"></label>
+      <label>缩放 <select id="zoom"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>6</option></select>×</label>
+      <label><input id="smooth" type="checkbox"> 平滑</label>
+      <label>背景 <select id="bg">
+        <option value="navy">深蓝</option><option value="black">黑</option>
+        <option value="light">浅色</option><option value="checker">棋盘格</option>
+        <option value="image">自选图片…</option></select></label>
+      <button id="btnCompare" title="按住查看原图（或按 C）">原图</button>
+      <span id="status" class="muted"></span>
+    </div>
+  </section>
+</main>
+
+<input id="fileImport" type="file" accept=".json,application/json" hidden>
+<input id="fileBg" type="file" accept="image/*" hidden>
+<input id="dirFallback" type="file" webkitdirectory multiple hidden>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

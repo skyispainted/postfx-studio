@@ -1,0 +1,55 @@
+{
+  "name": "组合·火焰",
+  "note": "暖色 + 热浪 + 火星 + 整体闪白",
+  "seed": 7,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "tint",
+      "type": "tint",
+      "enabled": true,
+      "params": {
+        "hue": 24,
+        "sat": 1.1,
+        "val": 1.1
+      }
+    },
+    {
+      "id": "heat",
+      "type": "heat",
+      "enabled": true,
+      "params": {
+        "amount": 2.2
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.3,
+        "color": "#ff8a3c"
+      }
+    },
+    {
+      "id": "embers",
+      "type": "embers",
+      "enabled": true,
+      "params": {
+        "count": 40,
+        "strength": 1.15
+      }
+    },
+    {
+      "id": "flash",
+      "type": "flash",
+      "enabled": true,
+      "params": {
+        "strength": 0.35,
+        "phase": 0.55
+      }
+    }
+  ]
+}

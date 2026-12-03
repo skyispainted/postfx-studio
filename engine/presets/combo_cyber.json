@@ -1,0 +1,54 @@
+{
+  "name": "组合·赛博",
+  "note": "颜色流动 + 色差 + 呼吸变色 + 描边",
+  "seed": 7,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "flow",
+      "type": "flow",
+      "enabled": true,
+      "params": {
+        "amount": 35,
+        "width": 55
+      }
+    },
+    {
+      "id": "chroma",
+      "type": "chroma",
+      "enabled": true,
+      "params": {
+        "amount": 3.2,
+        "pulse": 0.45
+      }
+    },
+    {
+      "id": "huecycle",
+      "type": "huecycle",
+      "enabled": true,
+      "params": {
+        "amount": 22,
+        "sat": 1.1
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "strength": 0.6
+      }
+    },
+    {
+      "id": "sparkles",
+      "type": "sparkles",
+      "enabled": true,
+      "params": {
+        "count": 12,
+        "ray_max": 8
+      }
+    }
+  ]
+}

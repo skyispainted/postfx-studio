@@ -1,0 +1,47 @@
+{
+  "name": "组合·雷电",
+  "note": "电弧 + 色差 + 短促闪白",
+  "seed": 7,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "strength": 0.4,
+        "color": "#bfa8ff"
+      }
+    },
+    {
+      "id": "lightning",
+      "type": "lightning",
+      "enabled": true,
+      "params": {
+        "count": 5,
+        "strength": 1.2
+      }
+    },
+    {
+      "id": "chroma",
+      "type": "chroma",
+      "enabled": true,
+      "params": {
+        "amount": 2.2,
+        "pulse": 0.5
+      }
+    },
+    {
+      "id": "flash",
+      "type": "flash",
+      "enabled": true,
+      "params": {
+        "strength": 0.5,
+        "width": 0.08,
+        "phase": 0.3
+      }
+    }
+  ]
+}
