@@ -18,6 +18,7 @@ type LayerSpec struct {
 	Name    string         `json:"name,omitempty"`
 	Enabled *bool          `json:"enabled,omitempty"`
 	Seed    *int64         `json:"seed,omitempty"`
+	Track   *Track         `json:"track,omitempty"`
 	Params  map[string]any `json:"params"`
 }
 
@@ -87,6 +88,11 @@ func (p *Preset) Validate() error {
 		seen[l.ID] = true
 		if _, err := fill(t.Params, l.Params); err != nil {
 			return fmt.Errorf("图层 %s: %v", l.ID, err)
+		}
+		if l.Track != nil {
+			if l.Track.Start < 0 || l.Track.End < 0 || l.Track.FadeIn < 0 || l.Track.FadeOut < 0 {
+				return fmt.Errorf("图层 %s: 轨道帧数不能为负", l.ID)
+			}
 		}
 	}
 	return nil
@@ -212,48 +218,50 @@ func (r *Renderer) Tint() [3]float64 { return r.ctx.Tint.V }
 
 // Frame renders frame i as straight-alpha RGBA bytes.
 func (r *Renderer) Frame(i int) []uint8 {
+	return r.frameAt(i, float64(i)/float64(r.Seq.N))
+}
+
+// FrameAt renders frame i as if it were at normalized loop time t.  The
+// renderer itself always uses t=i/N; tests use FrameAt to compare the two
+// loop endpoints without inventing an extra frame.
+func (r *Renderer) FrameAt(i int, t float64) []uint8 {
+	return r.frameAt(i, t)
+}
+
+func (r *Renderer) frameAt(i int, t float64) []uint8 {
 	s := r.Seq
 	W, H := s.W, s.H
 	f := s.Frame(i)
-	t := float64(i) / float64(s.N)
 	base := &Surface{R: f.R, G: f.G, B: f.B, A: f.A, Lum: f.Lum}
 	var light *Light
 
-	// The six original presets are all light effects.  Keep this path free of
-	// surface copies so they stay pixel-identical (and fast).
-	pureLight := true
+	w := &Working{Base: base, W: W, H: H}
 	for _, l := range r.layers {
+		if !l.on {
+			continue
+		}
+		env := l.spec.trackEnv(i, s.N)
+		if env <= 0 {
+			continue
+		}
 		if l.recol != nil {
-			pureLight = false
-			break
+			var before *Surface
+			if env < 1 {
+				before = w.Base.Clone()
+			}
+			l.recol.Apply(r.ctx, w.Base, t)
+			if before != nil {
+				blendSurface(w.Base, before, env)
+			}
+			if w.L != nil {
+				applyRecolorToLight(w.L, env, func(ls *Surface) { l.recol.Apply(r.ctx, ls, t) })
+			}
+			continue
 		}
+		w.Scale = env
+		l.layer.Render(r.ctx, f, i, t, w)
 	}
-	if pureLight {
-		w := &Working{Base: base, W: W, H: H}
-		for _, l := range r.layers {
-			if l.on {
-				l.layer.Render(r.ctx, f, i, t, w)
-			}
-		}
-		light = w.L
-	} else {
-		w := &Working{Base: base, W: W, H: H}
-		for _, l := range r.layers {
-			if l.recol != nil {
-				if l.on {
-					l.recol.Apply(r.ctx, w.Base, t)
-					if w.L != nil {
-						applyRecolorToLight(w.L, func(ls *Surface) { l.recol.Apply(r.ctx, ls, t) })
-					}
-				}
-				continue
-			}
-			if l.on {
-				l.layer.Render(r.ctx, f, i, t, w)
-			}
-		}
-		light = w.L
-	}
+	light = w.L
 
 	out := make([]uint8, 4*W*H)
 	for k := 0; k < W*H; k++ {
@@ -263,8 +271,7 @@ func (r *Renderer) Frame(i int) []uint8 {
 			l0, l1, l2 = max(0, light.V[3*k])*e, max(0, light.V[3*k+1])*e, max(0, light.V[3*k+2])*e
 		}
 		a := base.A[k]
-		lm := max(l0, l1, l2)
-		la := min(1, lm)
+		la := min(1, max(l0, l1, l2))
 		A := a + (1-a)*la
 		A = max(A, a)
 		for c := 0; c < 3; c++ {
@@ -283,10 +290,6 @@ func (r *Renderer) Frame(i int) []uint8 {
 			} else if c == 2 {
 				ls = l2
 			}
-			// artwork over background + additive light over that, with the
-			// light's 1-|L| channel as its alpha.  This keeps very bright
-			// particles from clipping into square patches near the canvas
-			// edge; colours stay un-premultiplied for PNG.
 			var o float32
 			if A > float32(1e-4) {
 				o = (rgb*a + ls) / A

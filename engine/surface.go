@@ -30,16 +30,42 @@ func (s *Surface) LuminanceAt(k int) float64 {
 
 // Working is what a layer sees for one frame.
 type Working struct {
-	Base *Surface
-	L    *Light // nil until a light effect needs it
-	W, H int
+	Base  *Surface
+	L     *Light // nil until a light effect needs it
+	W, H  int
+	Scale float64 // track envelope of the layer about to render
 }
 
 func (w *Working) Light() *Light {
 	if w.L == nil {
 		w.L = &Light{W: w.W, H: w.H, V: make([]float32, 3*w.W*w.H)}
 	}
+	if w.Scale == 0 {
+		w.Scale = 1
+	}
+	w.L.Scale = float32(w.Scale)
 	return w.L
+}
+
+// blendSurface mixes `after` (already applied in place) back toward `before`
+// by env.  Straight-alpha colours are blended in premultiplied form.
+func blendSurface(after, before *Surface, env float64) {
+	for k := range after.A {
+		a0, a1 := float64(before.A[k]), float64(after.A[k])
+		a := a0 + (a1-a0)*env
+		after.A[k] = float32(a)
+		pairs := [][2]*float32{
+			{&after.R[k], &before.R[k]}, {&after.G[k], &before.G[k]}, {&after.B[k], &before.B[k]},
+		}
+		for _, pair := range pairs {
+			v0 := float64(*pair[1]) * a0
+			v1 := float64(*pair[0]) * a1
+			if a > 1e-6 {
+				*pair[0] = float32((v0 + (v1-v0)*env) / a)
+			}
+		}
+		after.Lum[k] = after.LuminanceAt(k)
+	}
 }
 
 // Recolor is a layer that changes pixels instead of adding light.  Apply is
@@ -150,7 +176,7 @@ func bilinear(r, g, b, a []float32, w, h int, x, y float64) (float64, float64, f
 // applyRecolorToLight runs a recolour effect over the light added so far, so
 // grading above a light effect grades the glow too.  The light is treated as
 // premultiplied colour with alpha = max channel.
-func applyRecolorToLight(L *Light, fn func(*Surface)) {
+func applyRecolorToLight(L *Light, env float64, fn func(*Surface)) {
 	n := L.W * L.H
 	s := &Surface{R: make([]float32, n), G: make([]float32, n), B: make([]float32, n),
 		A: make([]float32, n), Lum: make([]float64, n)}
@@ -162,7 +188,14 @@ func applyRecolorToLight(L *Light, fn func(*Surface)) {
 		}
 		s.Lum[k] = s.LuminanceAt(k)
 	}
+	var before *Surface
+	if env < 1 {
+		before = s.Clone()
+	}
 	fn(s)
+	if before != nil {
+		blendSurface(s, before, env)
+	}
 	for k := 0; k < n; k++ {
 		copy(L.V[3*k:3*k+3], []float32{s.R[k] * s.A[k], s.G[k] * s.A[k], s.B[k] * s.A[k]})
 	}

@@ -6,12 +6,17 @@ import "math"
 // float32 like the reference's L; every contribution computed in float64 is
 // rounded to float32 as it is added.
 type Light struct {
-	W, H int
-	V    []float32
+	W, H  int
+	V     []float32
+	Scale float32 // per-layer track envelope; zero means 1
 }
 
 func (l *Light) add(k int, c int, v float64) {
-	l.V[3*k+c] = float32(float64(l.V[3*k+c]) + v)
+	s := l.Scale
+	if s == 0 {
+		s = 1
+	}
+	l.V[3*k+c] = float32(float64(l.V[3*k+c]) + v*float64(s))
 }
 
 // Coord is a scalar position or length.  Strong marks a numpy float64 scalar

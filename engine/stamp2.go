@@ -31,7 +31,7 @@ func stampOriented(L *Light, x, y, angle, along, across float64, color [3]float6
 			v2 := e * gain
 			k := yy*W + xx
 			for ch := 0; ch < 3; ch++ {
-				L.V[3*k+ch] += float32(v2 * color[ch])
+				L.add(k, ch, v2*color[ch])
 			}
 		}
 	}

@@ -98,7 +98,7 @@ func testSeam(t *testing.T, typ string) {
 			if l.recol != nil {
 				l.recol.Apply(r.ctx, w.Base, tt)
 				if w.L != nil {
-					applyRecolorToLight(w.L, func(ls *Surface) { l.recol.Apply(r.ctx, ls, tt) })
+					applyRecolorToLight(w.L, 1, func(ls *Surface) { l.recol.Apply(r.ctx, ls, tt) })
 				}
 			} else {
 				l.layer.Render(r.ctx, f, 0, tt, w)

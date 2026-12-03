@@ -244,6 +244,7 @@ function usePreset(key) {
   refreshPresetSelect();
   renderLayerList();
   renderParams();
+  renderTimeline();
   bump(false);
 }
 
@@ -358,7 +359,7 @@ function renderLayerList() {
       onchange: () => { l.enabled = cb.checked; changed(true); } });
     li.append(el("span", { class: "grip", textContent: "⋮⋮" }), cb,
       el("span", { class: "lname", textContent: layerLabel(l) }),
-      el("span", { class: "ltype", textContent: l.type }),
+      el("span", { class: "ltype", textContent: l.track ? trackText(l) : l.type, title: trackText(l) }),
       el("button", { class: "del", textContent: "✕", title: "删除图层",
         onclick: (e) => {
           e.stopPropagation();
@@ -374,6 +375,183 @@ function select(id) {
   state.selected = id;
   renderLayerList();
   renderParams();
+  renderTimeline();
+}
+
+// ---- loop timeline -------------------------------------------------------------
+
+function trackDefaults(l) {
+  const n = state.seq ? state.seq.n : 100;
+  const t = l.track || {};
+  return {
+    start: Math.max(0, Math.min(n - 1, Math.round(t.start ?? 0))),
+    end: Math.max(0, Math.min(n - 1, Math.round(t.end ?? n - 1))),
+    fadeIn: Math.max(0, Math.round(t.fadeIn || 0)),
+    fadeOut: Math.max(0, Math.round(t.fadeOut || 0)),
+  };
+}
+
+function trackLength(start, end, n) {
+  return (end - start + n) % n + 1;
+}
+
+// Keep a track frame-valid for the current sequence and drop an explicit
+// full-loop/no-fade track so old presets keep their compact JSON.
+function setTrack(l, patch, rebuild) {
+  const n = state.seq ? state.seq.n : 100;
+  const t = Object.assign(trackDefaults(l), patch);
+  t.start = Math.max(0, Math.min(n - 1, Math.round(t.start)));
+  t.end = Math.max(0, Math.min(n - 1, Math.round(t.end)));
+  const len = trackLength(t.start, t.end, n);
+  t.fadeIn = Math.max(0, Math.min(len - 1, Math.round(t.fadeIn || 0)));
+  t.fadeOut = Math.max(0, Math.min(len - 1, Math.round(t.fadeOut || 0)));
+  if (t.start === 0 && t.end === n - 1 && !t.fadeIn && !t.fadeOut) delete l.track;
+  else l.track = t;
+  if (rebuild) changed(true);
+  else { changed(false); renderLayerList(); renderTimeline(); }
+}
+
+function trackText(l) {
+  const t = trackDefaults(l);
+  if (!l.track) return "全轨";
+  return `${t.start + 1}-${t.end + 1}帧 · 淡入${t.fadeIn}·淡出${t.fadeOut}`;
+}
+
+function renderTimeline() {
+  const rows = $("tlRows"), ruler = $("tlRuler"), empty = $("tlEmpty");
+  if (!rows || !ruler) return;
+  const seq = state.seq;
+  rows.innerHTML = "";
+  ruler.innerHTML = "";
+  empty.hidden = !!seq;
+  if (!seq) return;
+  const n = seq.n;
+  for (let k = 0; k < 5; k++) {
+    const f = k === 4 ? n - 1 : Math.round((n - 1) * k / 4);
+    ruler.append(el("div", { className: "tl-tick", style: `left:${n <= 1 ? 0 : f / (n - 1) * 100}%`, textContent: String(f + 1) }));
+  }
+  state.preset.layers.forEach((l, idx) => {
+    const t = trackDefaults(l);
+    const row = el("div", {
+      className: "tl-row" + (state.selected === l.id ? " sel" : "") + (l.enabled === false ? " off" : ""),
+      draggable: true,
+      ondragstart: (e) => e.dataTransfer.setData("text/x-tl-layer", String(idx)),
+      ondragover: (e) => e.preventDefault(),
+      ondrop: (e) => {
+        e.preventDefault();
+        const from = Number(e.dataTransfer.getData("text/x-tl-layer"));
+        if (Number.isNaN(from) || from === idx) return;
+        const [m] = state.preset.layers.splice(from, 1);
+        state.preset.layers.splice(from < idx ? idx - 1 : idx, 0, m);
+        changed(true);
+      },
+    });
+    const lab = el("div", { className: "tl-label" });
+    const cb = el("input", { type: "checkbox", checked: l.enabled !== false, title: "开/关",
+      onclick: (e) => e.stopPropagation(),
+      onchange: () => { l.enabled = cb.checked; changed(true); } });
+    const name = el("span", { className: "tl-name", textContent: layerLabel(l), title: `${l.type}\n${trackText(l)}` });
+    const del = el("button", { className: "tl-del", textContent: "✕", title: "删除图层",
+      onclick: (e) => {
+        e.stopPropagation();
+        state.preset.layers.splice(idx, 1);
+        if (state.selected === l.id) state.selected = "__preset";
+        changed(true);
+      } });
+    lab.append(el("span", { className: "tl-grip", textContent: "⋮⋮" }), cb, name, del);
+    lab.onclick = (e) => { if (e.target !== cb && !e.target.closest(".tl-del")) select(l.id); };
+    const lane = el("div", { className: "tl-lane" });
+    const segs = t.start <= t.end ? [[t.start, t.end]] : [[t.start, n - 1], [0, t.end]];
+    const wrap = t.start > t.end;
+    for (const [a, b] of segs) {
+      const block = el("div", { className: "tl-block" + (wrap ? " wrap" : "") + (l.enabled === false ? " off" : ""),
+        style: `left:${a / n * 100}%;width:${(b - a + 1) / n * 100}%`,
+        title: `${layerLabel(l)}\n${wrap ? "跨接缝：" : ""}${a + 1}-${b + 1} 帧` });
+      if (!wrap) {
+        const len = b - a;
+        if (t.fadeIn > 0) block.append(el("i", { className: "tl-fade in", style: `width:${len ? Math.min(100, t.fadeIn / len * 100) : 0}%` }));
+        if (t.fadeOut > 0) block.append(el("i", { className: "tl-fade out", style: `width:${len ? Math.min(100, t.fadeOut / len * 100) : 0}%` }));
+        block.append(
+          el("div", { className: "tl-handle start", title: "拖动入点", onmousedown: (e) => dragTrack(e, l, "start", lane, t) }),
+          el("div", { className: "tl-handle end", title: "拖动出点", onmousedown: (e) => dragTrack(e, l, "end", lane, t) }));
+        if (t.fadeIn > 0) block.append(el("div", { className: "tl-fade-mark", style: `left:${t.fadeIn / Math.max(1, len) * 100}%`, title: "拖动淡入", onmousedown: (e) => dragTrack(e, l, "fadeIn", lane, t) }));
+        if (t.fadeOut > 0) block.append(el("div", { className: "tl-fade-mark", style: `left:${(len - t.fadeOut) / Math.max(1, len) * 100}%`, title: "拖动淡出", onmousedown: (e) => dragTrack(e, l, "fadeOut", lane, t) }));
+      }
+      block.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || e.target.classList.contains("tl-handle") || e.target.classList.contains("tl-fade-mark")) return;
+        e.preventDefault(); e.stopPropagation();
+        const rect = lane.getBoundingClientRect();
+        select(l.id);
+        dragTrack(e, l, "move", lane, t, rect);
+      });
+      lane.append(block);
+    }
+    lane.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".tl-block")) return;
+      const r = lane.getBoundingClientRect();
+      select(l.id);
+      setPlaying(false);
+      state.cur = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left) / r.width * (n - 1))));
+      draw();
+    });
+    row.append(lab, lane);
+    rows.append(row);
+  });
+
+  // the add row lives at the bottom of the scrolling track list
+  const add = el("div", { className: "tl-add-row" });
+  const addLabel = el("span", { className: "tl-add-label", textContent: "＋ 添加图层" });
+  const sel = el("select");
+  for (const o of $("addType").options) sel.append(el("option", { value: o.value, textContent: o.textContent }));
+  const btn = el("button", { textContent: "添加", onclick: () => addLayer(sel.value) });
+  add.append(addLabel, sel, btn);
+  rows.append(add);
+  updateTimelinePlayhead();
+}
+
+function dragTrack(e, l, mode, lane, original, rect0) {
+  e.preventDefault(); e.stopPropagation();
+  const seq = state.seq;
+  if (!seq) return;
+  const n = seq.n;
+  const rect = rect0 || lane.getBoundingClientRect();
+  const frameAt = (ev) => Math.max(0, Math.min(n - 1, Math.round((ev.clientX - rect.left) / rect.width * (n - 1))));
+  const grab = frameAt(e) - original.start;
+  const start0 = original.start;
+  const length0 = trackLength(original.start, original.end, n);
+  const move = (ev) => {
+    const f = frameAt(ev);
+    const patch = Object.assign({}, original);
+    if (mode === "start") patch.start = f;
+    else if (mode === "end") patch.end = f;
+    else if (mode === "fadeIn") patch.fadeIn = Math.max(0, f - start0);
+    else if (mode === "fadeOut") patch.fadeOut = Math.max(0, original.end - f);
+    else if (mode === "move") {
+      const ns = Math.max(0, Math.min(n - 1, f - grab));
+      patch.start = ns;
+      patch.end = (ns + length0 - 1) % n;
+    }
+    setTrack(l, patch, false);
+    renderTimeline();
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    setPlaying(false);
+    if (state.selected === l.id) renderParams();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+function updateTimelinePlayhead() {
+  const ph = $("tlPlayhead");
+  if (!ph || !state.seq) return;
+  const scroll = $("tlScroll");
+  const n = state.seq.n;
+  const width = Math.max(1, scroll.clientWidth - 120);
+  ph.style.left = (120 + (n <= 1 ? 0 : state.cur / (n - 1) * width)) + "px";
+  ph.style.height = Math.max($("tlRows").scrollHeight + 20, 40) + "px";
 }
 
 function addLayer(type) {
@@ -496,6 +674,28 @@ function renderParams() {
   const nameIn = el("input", { type: "text", value: l.name || "", placeholder: t.label });
   nameIn.addEventListener("change", () => { l.name = nameIn.value.trim() || undefined; changed(false); renderLayerList(); });
   box.append(el("div", { class: "row wide" }, el("label", { textContent: "显示名" }), nameIn));
+
+  // timeline track: frame numbers are shown 1-based, stored 0-based
+  const N = state.seq ? state.seq.n : 100;
+  const tr = trackDefaults(l);
+  const len = trackLength(tr.start, tr.end, N);
+  box.append(el("div", { className: "panel-title small", textContent: "轨道（帧）" }));
+  box.append(...numberRow("入点", { type: "int", min: 1, max: N, step: 1, default: 1 }, tr.start + 1,
+    (v) => setTrack(l, { start: Math.round(v) - 1 }, false), "从第几帧开始出现"));
+  box.append(...numberRow("出点", { type: "int", min: 1, max: N, step: 1, default: N }, tr.end + 1,
+    (v) => setTrack(l, { end: Math.round(v) - 1 }, false), "到第几帧消失（包含这一帧）"));
+  box.append(...numberRow("淡入", { type: "int", min: 0, max: Math.max(1, len - 1), step: 1, default: 0 }, tr.fadeIn,
+    (v) => setTrack(l, { fadeIn: Math.round(v) }, false), "从入点开始渐入的帧数"));
+  box.append(...numberRow("淡出", { type: "int", min: 0, max: Math.max(1, len - 1), step: 1, default: 0 }, tr.fadeOut,
+    (v) => setTrack(l, { fadeOut: Math.round(v) }, false), "到出点之前渐出的帧数"));
+  if (tr.start > tr.end) {
+    box.append(el("div", { class: "row wide" }, el("span"), el("div", { class: "help", textContent: "跨接缝轨道：时间线上显示为两段，接缝处继续播放，不中断。" })));
+  }
+  box.append(el("div", { class: "row wide" }, el("span"),
+    el("button", { textContent: "恢复整圈", title: "删除轨道裁剪和淡入淡出", onclick: () => {
+      delete l.track;
+      changed(true);
+    } })));
   for (const s of t.params) {
     const v = l.params[s.key] ?? s.default;
     const set = (x) => { l.params[s.key] = x; changed(false); };
@@ -523,6 +723,7 @@ let bumpQueued = false;
 function changed(relist) {
   setDirty(true);
   if (relist) { renderLayerList(); renderParams(); }
+  renderTimeline();
   if (!bumpQueued) {
     bumpQueued = true;
     requestAnimationFrame(() => { bumpQueued = false; bump(true); });
@@ -616,6 +817,7 @@ function draw() {
   if (f) ctx2d.putImageData(f, 0, 0);
   $("frameSlider").value = state.cur;
   $("frameLabel").textContent = `${state.cur + 1}/${seq.n}`;
+  updateTimelinePlayhead();
 }
 
 function tick(now) {
@@ -647,6 +849,64 @@ function applyView() {
   layer.style.backgroundImage = bg === "image" && state.bgUrl ? `url("${state.bgUrl}")` : "";
   Object.assign(prefs, { zoom: $("zoom").value, smooth: $("smooth").checked, bg: bg === "image" ? "navy" : bg, fps: $("fps").value });
   savePrefs();
+}
+
+function applyPaneSizes() {
+  const left = $("left"), tl = $("timeline");
+  if (!left || !tl) return;
+  const maxLeft = Math.max(220, Math.min(640, window.innerWidth - 380));
+  const lw = Math.max(220, Math.min(maxLeft, Number(prefs.leftWidth) || 340));
+  left.style.width = lw + "px";
+  const maxH = Math.max(80, Math.min(window.innerHeight * 0.55, window.innerHeight - 260));
+  const th = Math.max(80, Math.min(maxH, Number(prefs.timelineHeight) || 188));
+  tl.style.height = th + "px";
+  updateTimelinePlayhead();
+}
+
+function wireSplitters() {
+  let drag = null;
+  const start = (e, kind) => {
+    e.preventDefault();
+    const l = $("left").getBoundingClientRect(), t = $("timeline").getBoundingClientRect();
+    drag = { kind, x: e.clientX, y: e.clientY, left: l.width, top: t.height };
+    document.body.style.cursor = kind === "left" ? "col-resize" : "row-resize";
+    document.body.style.userSelect = "none";
+  };
+  $("splitLeft").addEventListener("pointerdown", (e) => start(e, "left"));
+  $("splitTimeline").addEventListener("pointerdown", (e) => start(e, "timeline"));
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (drag.kind === "left") {
+      const max = Math.max(220, Math.min(640, window.innerWidth - 380));
+      prefs.leftWidth = Math.max(220, Math.min(max, drag.left + e.clientX - drag.x));
+    } else {
+      const max = Math.max(80, Math.min(window.innerHeight * 0.55, window.innerHeight - 260));
+      prefs.timelineHeight = Math.max(80, Math.min(max, drag.top - (e.clientY - drag.y)));
+    }
+    applyPaneSizes();
+    savePrefs();
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    applyView();
+    renderTimeline();
+  };
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+  window.addEventListener("resize", applyPaneSizes);
+}
+
+function zoomBy(dir) {
+  const values = [1, 1.5, 2, 3, 4, 6, 8];
+  const cur = Number($("zoom").value) || 2;
+  let i = values.indexOf(cur);
+  if (i < 0) i = values.findIndex((v) => v >= cur);
+  i = Math.max(0, Math.min(values.length - 1, i + (dir > 0 ? 1 : -1)));
+  $("zoom").value = String(values[i]);
+  applyView();
 }
 
 function setCompare(on) {
@@ -686,6 +946,7 @@ async function loadSeq(seq) {
   updateSeqInfo();
   $("btnMatte").disabled = false;
   applyView();
+  renderTimeline();
   if (state.selected === "__preset") renderParams();
   bump();
 }
@@ -819,6 +1080,7 @@ function wire() {
     if (state.dirty && !confirm("当前预设有未保存的修改，放弃？")) { refreshPresetSelect(); return; }
     usePreset(e.target.value);
   };
+  $("btnPresetSettings").onclick = () => select("__preset");
   $("btnSave").onclick = () => savePreset(false);
   $("btnSaveAs").onclick = () => savePreset(true);
   $("btnDelete").onclick = () => {
@@ -855,6 +1117,11 @@ function wire() {
     catch (e) { if (e.name !== "AbortError") setStatus(e.message, true); }
   };
   $("btnExport").onclick = exportFrames;
+  $("viewport").addEventListener("wheel", (e) => {
+    if (!state.seq) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
   $("btnAdd").onclick = () => addLayer($("addType").value);
   $("btnPlay").onclick = () => setPlaying(!state.playing);
   $("frameSlider").oninput = (e) => { setPlaying(false); state.cur = Number(e.target.value); draw(); pump(); };
@@ -927,6 +1194,8 @@ async function main() {
   for (const g of groups.values()) $("addType").append(g);
   wire();
   wireMedia();
+  wireSplitters();
+  applyPaneSizes();
   applyView();
   const key = prefs.preset && presetByKey(prefs.preset) ? prefs.preset : "b:档位4";
   usePreset(key);
