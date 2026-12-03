@@ -5,17 +5,20 @@
 <title>PostFX Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="mode-fx">
 <header id="top">
   <div class="brand">PostFX Studio</div>
   <div class="group">
     <button id="btnOpen" title="选择一个装着序列帧 PNG 的文件夹（也可以把文件夹拖进来）">打开序列…</button>
     <button id="btnVideo" title="导入视频，抽成序列帧（也可以把视频文件拖进来）">打开视频…</button>
     <button id="btnReopen" hidden></button>
-    <button id="btnMatte" disabled title="按颜色去除背景（类似 Photoshop 色彩范围）">抠图</button>
     <span id="seqInfo" class="muted">未载入序列</span>
   </div>
-  <div class="group">
+  <nav id="modeTabs" role="tablist">
+    <button role="tab" data-mode="matte" id="tabMatte" title="按颜色去除背景"><span class="step">1</span>抠图<span class="tab-done" hidden>✓</span></button>
+    <button role="tab" data-mode="fx" id="tabFx" title="叠加特效图层、调轨道"><span class="step">2</span>特效</button>
+  </nav>
+  <div class="group fx-only">
     <label>预设 <select id="presetSel"></select></label>
     <span id="dirtyMark" class="dirty" hidden title="有未保存的修改">●</span>
     <button id="btnSave">保存</button>
@@ -26,14 +29,14 @@
     <button id="btnPresetDir" title="关联一个文件夹，保存预设时同时写 <名称>.json 进去（make_asset.py 可直接读取）">预设文件夹…</button>
   </div>
   <div class="group right">
-    <button id="btnExport" class="primary" title="按当前预设渲染整段，写到 序列目录/postfx_<预设名>/">导出帧</button>
+    <button id="btnExport" class="primary" title="按当前预设渲染整段，写到 序列目录/postfx_<预设名>/">导出特效帧</button>
   </div>
 </header>
 
 <main>
   <aside id="left">
     <div id="fxPanel">
-      <div class="fx-head"><div class="panel-title">属性</div><button id="btnPresetSettings">预设设置</button></div>
+      <div class="fx-head"><div class="panel-title">特效属性</div><button id="btnPresetSettings">预设设置</button></div>
       <ul id="layerList" hidden></ul>
       <div class="add-row" hidden><select id="addType"></select><button id="btnAdd">+ 添加图层</button></div>
       <div class="panel-title" id="paramTitle"></div>
@@ -48,6 +51,8 @@
     <div id="viewport">
       <div id="bgLayer"></div>
       <canvas id="view"></canvas>
+      <div id="modeBadge"></div>
+      <div id="activity" hidden><span class="act-spin"></span><span class="act-text"></span><span class="act-bar"><i></i></span><button class="act-cancel" hidden>取消</button></div>
       <div id="hint">
         <p>把装着序列帧 PNG 的<b>文件夹</b>或一个<b>视频文件</b>拖到这里，或点左上角「打开序列…」「打开视频…」</p>
         <p class="muted small">PNG 按文件名里的数字排序，以 _ 开头的文件忽略。原图只读，导出写到子目录 postfx_&lt;预设名&gt;/。</p>
@@ -55,31 +60,30 @@
     </div>
   </section>
 </main>
-    <div id="splitTimeline" class="splitter horizontal" title="拖动调整时间线高度"></div>
-    <section id="timeline">
-      <div class="tl-head"><b>时间线</b><span class="muted small">拖动片段改入点/出点 · 拖两端小把手改淡入淡出 · 点击轨道跳帧</span></div>
-      <div id="tlScroll">
-        <div id="tlEmpty" class="muted small">载入序列后显示图层轨道</div>
-        <div id="tlRuler"></div>
-        <div id="tlRows"></div>
-        <div id="tlPlayhead"></div>
-      </div>
-    </section>
-    <div id="transport">
-      <button id="btnPlay" title="空格">⏸</button>
-      <input id="frameSlider" type="range" min="0" max="0" value="0">
-      <span id="frameLabel" class="mono">0/0</span>
-      <label>帧率 <input id="fps" type="number" min="1" max="60" step="any" value="15"></label>
-      <label>缩放 <select id="zoom"><option>1</option><option>1.5</option><option selected>2</option><option>3</option><option>4</option><option>6</option><option>8</option></select>×</label>
-      <label><input id="smooth" type="checkbox"> 平滑</label>
-      <label>背景 <select id="bg">
-        <option value="navy">深蓝</option><option value="black">黑</option>
-        <option value="light">浅色</option><option value="checker">棋盘格</option>
-        <option value="image">自选图片…</option></select></label>
-      <button id="btnCompare" title="按住查看原图（或按 C）">原图</button>
-      <span id="status" class="muted"></span>
-    </div>
-
+<div id="splitTimeline" class="splitter horizontal" title="拖动调整时间线高度"></div>
+<section id="timeline">
+  <div class="tl-head"><b>时间线</b><span class="muted small">点击一行选中图层 · 拖动片段改入点/出点 · 拖两端小把手改淡入淡出 · 点空白处跳帧</span></div>
+  <div id="tlScroll">
+    <div id="tlEmpty" class="muted small">载入序列后显示图层轨道</div>
+    <div id="tlRuler"></div>
+    <div id="tlRows"></div>
+    <div id="tlPlayhead"></div>
+  </div>
+</section>
+<div id="transport">
+  <button id="btnPlay" title="空格">⏸</button>
+  <input id="frameSlider" type="range" min="0" max="0" value="0">
+  <span id="frameLabel" class="mono">0/0</span>
+  <label>帧率 <input id="fps" type="number" min="1" max="60" step="any" value="15"></label>
+  <label>缩放 <select id="zoom"><option>1</option><option>1.5</option><option selected>2</option><option>3</option><option>4</option><option>6</option><option>8</option></select>×</label>
+  <label><input id="smooth" type="checkbox"> 平滑</label>
+  <label>背景 <select id="bg">
+    <option value="navy">深蓝</option><option value="black">黑</option>
+    <option value="light">浅色</option><option value="checker">棋盘格</option>
+    <option value="image">自选图片…</option></select></label>
+  <button id="btnCompare" class="fx-only" title="按住查看原图（或按 C）">原图</button>
+  <span id="status" class="muted"></span>
+</div>
 
 <dialog id="videoDlg">
   <form method="dialog" id="videoForm">
@@ -104,8 +108,8 @@
     </div>
     <div id="vSummary" class="vsummary"></div>
     <div id="vWarn"></div>
-    <label class="vcheck"><input id="vMatte" type="checkbox" checked> 导入后打开抠图</label>
-    <div id="vProgress" hidden><progress id="vBar" max="1" value="0"></progress> <span id="vProgText" class="mono"></span></div>
+    <label class="vcheck"><input id="vMatte" type="checkbox" checked> 导入后切到「抠图」</label>
+    <div class="muted small">导入在后台进行，进度显示在预览区右上角，期间可以继续操作。</div>
     <div class="vbtns">
       <button type="button" id="vCancel">取消</button>
       <button type="button" id="vGo" class="primary">导入</button>
@@ -119,6 +123,7 @@
 <input id="dirFallback" type="file" webkitdirectory multiple hidden>
 
 <script src="engine.js"></script>
+<script src="ui.js"></script>
 <script src="app.js"></script>
 <script src="studio-media.js"></script>
 </body>

@@ -22,7 +22,7 @@ import (
 
 // MatteParams are the matting controls; zero values are filled by Defaults.
 type MatteParams struct {
-	Mode        string   `json:"mode"`      // "unmix" | "range"
+	Mode        string   `json:"mode"`      // "range" (default) | "unmix"
 	Samples     []string `json:"samples"`   // backdrop colours; empty = auto from the frame border
 	Protect     []string `json:"protect"`   // colours that must stay opaque
 	Fuzz        float64  `json:"fuzz"`      // range: ΔE tolerance; unmix: extra levels over the noise
@@ -35,6 +35,17 @@ type MatteParams struct {
 	Speck       int      `json:"speck"`   // drop isolated blobs smaller than this, px
 	Choke       float64  `json:"choke"`   // >0 shrink, <0 expand the edge, px
 	Feather     float64  `json:"feather"` // edge blur, px
+	// Defringe (unmix only) removes the faint coloured ring that 4:2:0 video
+	// leaves around the subject: chroma smeared onto the backdrop at the
+	// backdrop's own brightness.  0 disables; default 1.
+	Defringe *float64 `json:"defringe"`
+}
+
+func (p *MatteParams) defringe() float64 {
+	if p.Defringe == nil {
+		return 1
+	}
+	return max(0, *p.Defringe)
 }
 
 func boolOr(b *bool, d bool) bool {
@@ -53,7 +64,7 @@ func ParseMatte(b []byte) (*MatteParams, error) {
 		}
 	}
 	if p.Mode == "" {
-		p.Mode = "unmix"
+		p.Mode = "range"
 	}
 	if p.Mode != "unmix" && p.Mode != "range" {
 		return nil, fmt.Errorf("mode 只能是 unmix 或 range")
@@ -284,7 +295,11 @@ func despill(c, b [3]float64) [3]float64 {
 
 // rawAlpha is the opacity before the subject gate, plus which backdrop each
 // pixel was measured against.
-func (m *Matter) rawAlpha(i int) ([]float32, []uint8, [][3]float64) {
+//
+// It returns two opacities: `a` is what the colour is un-mixed with (the
+// physical coverage), `out` is what is written (a after defringe).  They are
+// the same slice when defringe is off.
+func (m *Matter) rawAlpha(i int) ([]float32, []float32, []uint8, [][3]float64) {
 	W, H := m.seq.W, m.seq.H
 	px := m.seq.Pix[i]
 	B, noise := m.backdrop(i)
@@ -305,6 +320,14 @@ func (m *Matter) rawAlpha(i int) ([]float32, []uint8, [][3]float64) {
 		noise = n
 	}
 	a := make([]float32, W*H)
+	out := a
+	df := 0.0
+	if p.Mode == "unmix" {
+		df = p.defringe()
+	}
+	if df > 0 {
+		out = make([]float32, W*H)
+	}
 	idx := make([]uint8, W*H)
 	for k := 0; k < W*H; k++ {
 		c := [3]float64{float64(px[4*k]), float64(px[4*k+1]), float64(px[4*k+2])}
@@ -344,16 +367,37 @@ func (m *Matter) rawAlpha(i int) ([]float32, []uint8, [][3]float64) {
 			}
 			alpha = 1 - sel
 		}
+		protect := 0.0
 		for _, pr := range m.protLab {
-			alpha = math.Max(alpha, clamp01(1-dE(cl, pr)/p.ProtectFuzz))
+			protect = math.Max(protect, clamp01(1-dE(cl, pr)/p.ProtectFuzz))
 		}
+		alpha = math.Max(alpha, protect)
 		a[k] = float32(alpha)
+		if df > 0 {
+			// Real light changes brightness; a 4:2:0 fringe only changes
+			// chroma.  Weak coverage counts only as far as luminance backs it
+			// up; strong coverage (an actual chroma departure) is kept.
+			b := bs[idx[k]]
+			dY := math.Abs(lumaOf(c) - lumaOf(b))
+			byLuma := clamp01((dY - noise) / (8 * df))
+			byChroma := smoothstep01((alpha - 0.15*df) / (0.25 * df))
+			out[k] = float32(math.Max(alpha*math.Max(byLuma, byChroma), protect))
+		}
 	}
 	if p.Speck > 0 {
-		dropSpecks(a, W, H, 0.02, p.Speck)
+		dropSpecks(out, W, H, 0.02, p.Speck)
+		if df > 0 {
+			for k := range a {
+				if out[k] == 0 {
+					a[k] = 0
+				}
+			}
+		}
 	}
-	return a, idx, bs
+	return a, out, idx, bs
 }
+
+func lumaOf(c [3]float64) float64 { return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2] }
 
 // ---- connected components -----------------------------------------------------
 
@@ -460,7 +504,7 @@ func (m *Matter) subjectGate() []float32 {
 	W, H := m.seq.W, m.seq.H
 	union := make([]bool, W*H)
 	for i := 0; i < m.seq.N; i++ {
-		a, _, _ := m.rawAlpha(i)
+		_, a, _, _ := m.rawAlpha(i)
 		mask := make([]bool, W*H)
 		for k, v := range a {
 			mask[k] = v > 0.1
@@ -498,10 +542,13 @@ func (m *Matter) subjectGate() []float32 {
 func (m *Matter) Frame(i int) ([]uint8, MatteInfo) {
 	W, H := m.seq.W, m.seq.H
 	px := m.seq.Pix[i]
-	a, idx, bs := m.rawAlpha(i)
+	a, aOut, idx, bs := m.rawAlpha(i)
 	if m.gate != nil {
 		for k := range a {
 			a[k] *= m.gate[k]
+			if len(aOut) > 0 && &aOut[0] != &a[0] {
+				aOut[k] *= m.gate[k]
+			}
 		}
 	}
 	p := m.P
@@ -537,7 +584,7 @@ func (m *Matter) Frame(i int) ([]uint8, MatteInfo) {
 	}
 	// opacity shaping
 	out := make([]float32, W*H)
-	for k, v := range a {
+	for k, v := range aOut {
 		out[k] = float32(math.Pow(float64(v), p.Bias))
 	}
 	if r := int(math.Round(math.Abs(p.Choke))); r > 0 {
