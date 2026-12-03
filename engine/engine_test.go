@@ -67,8 +67,10 @@ func TestAlphaNeverLoweredAndBorderClear(t *testing.T) {
 
 // Every layer must be periodic: the composite at t=1 equals t=0.
 func TestLoopSeamless(t *testing.T) {
-	for _, typ := range []string{"sweep", "rim", "glow", "sparkles", "motes", "flare", "outline", "chase", "ring", "orbit", "rays", "embers", "lightning", "snow", "ghosts", "flash", "tint", "flow", "breathe", "huecycle", "chroma", "heat"} {
-		t.Run(typ, func(t *testing.T) { testSeam(t, typ) })
+	// Iterate the registry so a newly registered effect cannot silently miss
+	// the t=0 / t=1 seam check.
+	for _, lt := range LayerTypes() {
+		t.Run(lt.Type, func(t *testing.T) { testSeam(t, lt.Type) })
 	}
 }
 
@@ -166,7 +168,7 @@ func TestLayerRNGIndependent(t *testing.T) {
 }
 
 func TestBuiltinsValid(t *testing.T) {
-	if n := len(Builtins()); n != 12 {
+	if n := len(Builtins()); n != 18 {
 		t.Fatalf("%d built-ins", n)
 	}
 	if Builtin("4") == nil || Builtin("档位4") == nil {

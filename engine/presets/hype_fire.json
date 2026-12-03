@@ -1,0 +1,82 @@
+{
+  "name": "燃·烈焰屠龙",
+  "note": "鎏金字 + 整圈烈焰 + 火星 + 冲击波 + 闪白",
+  "seed": 9,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "gild",
+      "type": "gild",
+      "enabled": true,
+      "params": {
+        "amount": 0.55,
+        "contrast": 1.3,
+        "bevel": 0.5,
+        "dark": "#3a0800",
+        "color": "#ff8a1c",
+        "light": "#fff1b0"
+      }
+    },
+    {
+      "id": "fireaura",
+      "type": "fireaura",
+      "enabled": true,
+      "params": {
+        "height": 40,
+        "spread": 8,
+        "strength": 1.25,
+        "inner": 0.15
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.28,
+        "radius": 4,
+        "wide": 0.3,
+        "wide_radius": 14,
+        "pulse": 0.35,
+        "inner": 0.92,
+        "color": "#ff5a18"
+      }
+    },
+    {
+      "id": "embers",
+      "type": "embers",
+      "enabled": true,
+      "params": {
+        "count": 60,
+        "strength": 1.3,
+        "rise": 30,
+        "spread": 30,
+        "speed": 2
+      }
+    },
+    {
+      "id": "shockwave",
+      "type": "shockwave",
+      "enabled": true,
+      "params": {
+        "count": 1,
+        "speed": 1,
+        "strength": 0.8,
+        "color": "#ff9a3c"
+      }
+    },
+    {
+      "id": "flash",
+      "type": "flash",
+      "enabled": true,
+      "params": {
+        "strength": 0.18,
+        "phase": 0.5,
+        "width": 0.06,
+        "color": "#fff1c0"
+      }
+    }
+  ]
+}

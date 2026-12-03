@@ -1,0 +1,76 @@
+{
+  "name": "燃·雷霆万钧",
+  "note": "冰银字 + 天雷劈落 + 电光描边 + 命中闪白",
+  "seed": 9,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "gild",
+      "type": "gild",
+      "enabled": true,
+      "params": {
+        "amount": 0.7,
+        "contrast": 1.45,
+        "bevel": 0.75,
+        "dark": "#071436",
+        "color": "#3f9cff",
+        "light": "#f0fbff"
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.25,
+        "radius": 4,
+        "wide": 0.25,
+        "wide_radius": 12,
+        "pulse": 0.3,
+        "inner": 0.92,
+        "color": "#4aa8ff"
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "width": 2,
+        "strength": 0.9,
+        "pulse": 0.4,
+        "color": "#9fe0ff"
+      }
+    },
+    {
+      "id": "thunder",
+      "type": "thunder",
+      "enabled": true,
+      "params": {
+        "count": 3,
+        "speed": 2,
+        "strength": 1.6
+      }
+    },
+    {
+      "id": "lightning",
+      "type": "lightning",
+      "enabled": true,
+      "params": {}
+    },
+    {
+      "id": "flash",
+      "type": "flash",
+      "enabled": true,
+      "params": {
+        "strength": 0.18,
+        "phase": 0.5,
+        "width": 0.05,
+        "sharp": 5,
+        "color": "#dff4ff"
+      }
+    }
+  ]
+}

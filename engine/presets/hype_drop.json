@@ -1,0 +1,81 @@
+{
+  "name": "燃·极品爆光",
+  "note": "冲天金光柱 + 落地冲击波 + 星芒 + 闪点：爆极品装备的感觉",
+  "seed": 9,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "gild",
+      "type": "gild",
+      "enabled": true,
+      "params": {
+        "amount": 0.6,
+        "contrast": 1.3,
+        "bevel": 0.55,
+        "dark": "#4a1c02",
+        "color": "#f0a818",
+        "light": "#ffe9a8"
+      }
+    },
+    {
+      "id": "beam",
+      "type": "beam",
+      "enabled": true,
+      "params": {
+        "count": 3,
+        "width": 34,
+        "strength": 1.1,
+        "color": "#ffc928"
+      }
+    },
+    {
+      "id": "shockwave",
+      "type": "shockwave",
+      "enabled": true,
+      "params": {
+        "count": 2,
+        "speed": 1,
+        "strength": 0.9,
+        "color": "#ffd36a"
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.28,
+        "radius": 4,
+        "wide": 0.25,
+        "wide_radius": 12,
+        "pulse": 0.3,
+        "inner": 0.92,
+        "color": "#ffb020"
+      }
+    },
+    {
+      "id": "burst",
+      "type": "burst",
+      "enabled": true,
+      "params": {
+        "count": 3,
+        "speed": 2,
+        "length": 36,
+        "strength": 1.15,
+        "color": "#fff3b0"
+      }
+    },
+    {
+      "id": "sparkles",
+      "type": "sparkles",
+      "enabled": true,
+      "params": {
+        "count": 18,
+        "brightness": 1.3,
+        "color": "#fff6c8"
+      }
+    }
+  ]
+}

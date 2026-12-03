@@ -1,0 +1,79 @@
+{
+  "name": "燃·紫金天尊",
+  "note": "紫金字 + 能量漩涡 + 金色法阵 + 星芒",
+  "seed": 9,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "gild",
+      "type": "gild",
+      "enabled": true,
+      "params": {
+        "amount": 0.75,
+        "contrast": 1.4,
+        "bevel": 0.65,
+        "dark": "#22053f",
+        "color": "#b25cff",
+        "light": "#ffe6a0"
+      }
+    },
+    {
+      "id": "vortex",
+      "type": "vortex",
+      "enabled": true,
+      "params": {
+        "strength": 0.75,
+        "color": "#8b3cff",
+        "core": "#ffcf5a"
+      }
+    },
+    {
+      "id": "runes",
+      "type": "runes",
+      "enabled": true,
+      "params": {
+        "strength": 0.9,
+        "color": "#ffcf5a"
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.27,
+        "radius": 4,
+        "wide": 0.25,
+        "wide_radius": 12,
+        "pulse": 0.3,
+        "inner": 0.92,
+        "color": "#b060ff"
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "width": 2,
+        "strength": 0.9,
+        "pulse": 0.25,
+        "color": "#ffd36a"
+      }
+    },
+    {
+      "id": "burst",
+      "type": "burst",
+      "enabled": true,
+      "params": {
+        "count": 2,
+        "speed": 2,
+        "length": 30,
+        "strength": 1.0,
+        "color": "#ffe9b0"
+      }
+    }
+  ]
+}

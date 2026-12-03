@@ -1,0 +1,81 @@
+{
+  "name": "燃·赤金传奇",
+  "note": "鎏金字 + 金描边 + 白色扫光 + 星芒爆闪：最经典的传奇金字",
+  "seed": 9,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "gild",
+      "type": "gild",
+      "enabled": true,
+      "params": {
+        "amount": 0.8,
+        "contrast": 1.4,
+        "bevel": 0.7,
+        "dark": "#4a1c02",
+        "color": "#f0a818",
+        "light": "#ffe9a8"
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.27,
+        "radius": 4,
+        "wide": 0.22,
+        "wide_radius": 12,
+        "pulse": 0.3,
+        "inner": 0.92,
+        "color": "#ffb020"
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "width": 2,
+        "strength": 0.8,
+        "pulse": 0.25,
+        "color": "#ffe07a"
+      }
+    },
+    {
+      "id": "sweep",
+      "type": "sweep",
+      "enabled": true,
+      "params": {
+        "strength": 1.1,
+        "count": 2,
+        "width": 10,
+        "color": "#ffffff"
+      }
+    },
+    {
+      "id": "burst",
+      "type": "burst",
+      "enabled": true,
+      "params": {
+        "count": 3,
+        "speed": 2,
+        "length": 34,
+        "strength": 1.1,
+        "color": "#fff3b0"
+      }
+    },
+    {
+      "id": "sparkles",
+      "type": "sparkles",
+      "enabled": true,
+      "params": {
+        "count": 16,
+        "brightness": 1.3,
+        "color": "#fff6c8"
+      }
+    }
+  ]
+}

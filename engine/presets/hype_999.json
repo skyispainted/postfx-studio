@@ -1,0 +1,116 @@
+{
+  "name": "燃·一刀999",
+  "note": "能开的全开：赤金字、烈焰、光柱、冲击波、速度线、星芒、扫光、闪白",
+  "seed": 9,
+  "rng": "layer",
+  "edge": 0,
+  "tint": "auto",
+  "layers": [
+    {
+      "id": "gild",
+      "type": "gild",
+      "enabled": true,
+      "params": {
+        "amount": 0.85,
+        "contrast": 1.5,
+        "bevel": 0.8,
+        "dark": "#5a0a00",
+        "color": "#ff9a10",
+        "light": "#ffe39a"
+      }
+    },
+    {
+      "id": "beam",
+      "type": "beam",
+      "enabled": true,
+      "params": {
+        "count": 3,
+        "width": 30,
+        "strength": 0.9,
+        "color": "#ffb820"
+      }
+    },
+    {
+      "id": "fireaura",
+      "type": "fireaura",
+      "enabled": true,
+      "params": {
+        "height": 34,
+        "spread": 7,
+        "strength": 1.0,
+        "inner": 0.12
+      }
+    },
+    {
+      "id": "glow",
+      "type": "glow",
+      "enabled": true,
+      "params": {
+        "strength": 0.32,
+        "radius": 4,
+        "wide": 0.3,
+        "wide_radius": 14,
+        "pulse": 0.4,
+        "inner": 0.92,
+        "color": "#ff7a18"
+      }
+    },
+    {
+      "id": "outline",
+      "type": "outline",
+      "enabled": true,
+      "params": {
+        "width": 2,
+        "strength": 0.8,
+        "pulse": 0.3,
+        "color": "#ffe07a"
+      }
+    },
+    {
+      "id": "shockwave",
+      "type": "shockwave",
+      "enabled": true,
+      "params": {
+        "count": 2,
+        "speed": 1,
+        "strength": 0.9,
+        "color": "#ffd36a"
+      }
+    },
+    {
+      "id": "sweep",
+      "type": "sweep",
+      "enabled": true,
+      "params": {
+        "strength": 1.15,
+        "count": 2,
+        "width": 10,
+        "color": "#ffffff"
+      }
+    },
+    {
+      "id": "burst",
+      "type": "burst",
+      "enabled": true,
+      "params": {
+        "count": 4,
+        "speed": 2,
+        "length": 40,
+        "strength": 1.25,
+        "color": "#fff3b0"
+      }
+    },
+    {
+      "id": "flash",
+      "type": "flash",
+      "enabled": true,
+      "params": {
+        "strength": 0.16,
+        "phase": 0.5,
+        "width": 0.05,
+        "sharp": 5,
+        "color": "#fff4c8"
+      }
+    }
+  ]
+}

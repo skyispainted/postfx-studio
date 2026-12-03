@@ -296,10 +296,12 @@ func (s *strokeLayer) Prepare(c *Context, p Params, _ *RNG) error {
 	dist := signedEdgeDistance(c.Stable, c.W, c.H, 0.5)
 	band := make([]float32, len(dist))
 	for k, d := range dist {
-		// A solid stroke from the edge outward, with soft falloff on both sides.
+		// A solid stroke from the edge outward, soft on the outside.  The
+		// inside edge falls off within about a pixel so the stroke does not
+		// wash out thin strokes of the artwork.
 		x := 0.0
 		if float64(d) < -0.5 {
-			x = (-0.5 - float64(d)) / sigma
+			x = (-0.5 - float64(d)) / 0.7
 		} else if float64(d) > width-0.5 {
 			x = (float64(d) - (width - 0.5)) / sigma
 		}
