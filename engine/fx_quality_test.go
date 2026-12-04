@@ -133,3 +133,30 @@ func TestRingIsNotCroppedToRectangle(t *testing.T) {
 		t.Fatalf("right side of the ellipse is missing: alpha %d", out[k+3])
 	}
 }
+
+// Directional fire aura: angle 0 is the right edge, so the left edge stays
+// clear; the transition is a smooth angular weight, not a hard cut.
+func TestFireauraDirection(t *testing.T) {
+	W, H := 160, 80
+	s := softTitle(W, H, 4)
+	params := map[string]any{
+		"angle": 0, "arc": 80, "height": 20, "spread": 10,
+		"turbulence": 0, "inner": 0, "strength": 1,
+	}
+	out := renderLayerAt(t, s, "fireaura", params, 0)
+	src := s.Pix[0]
+	left, right := 0, 0
+	for y := 28; y < 52; y++ {
+		for x := 20; x < 34; x++ {
+			k := 4 * (y*W + x)
+			left += max(0, int(out[k+3])-int(src[k+3]))
+		}
+		for x := 126; x < 142; x++ {
+			k := 4 * (y*W + x)
+			right += max(0, int(out[k+3])-int(src[k+3]))
+		}
+	}
+	if right < left*3 {
+		t.Fatalf("direction not applied: left=%d right=%d", left, right)
+	}
+}

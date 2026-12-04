@@ -41,6 +41,8 @@ func init() {
 		Params: []ParamSpec{
 			{Key: "height", Label: "火焰高度", Type: "float", Min: 4, Max: 120, Step: 1, Default: 34, Help: "火舌能往上窜多少像素"},
 			{Key: "spread", Label: "外扩宽度", Type: "float", Min: 1, Max: 30, Step: 0.5, Default: 7, Help: "轮廓左右和下方的火焰厚度"},
+			{Key: "angle", Label: "方向", Type: "float", Min: -1, Max: 360, Step: 1, Default: -1, Help: "-1 = 全向；0 = 右、90 = 上、180 = 左、270 = 下"},
+			{Key: "arc", Label: "方向范围", Type: "float", Min: 10, Max: 360, Step: 1, Default: 90, Help: "冒火扇区的宽度，两端会用平滑过渡接到不冒火区域"},
 			{Key: "scale", Label: "火舌粗细", Type: "float", Min: 2, Max: 40, Step: 0.5, Default: 8},
 			{Key: "turbulence", Label: "翻滚程度", Type: "float", Min: 0, Max: 1.5, Step: 0.01, Default: 0.85},
 			{Key: "speed", Label: "每圈升腾次数", Type: "int", Min: 1, Max: 6, Step: 1, Default: 2},
@@ -458,13 +460,42 @@ type fireauraLayer struct {
 	p                Params
 	color, mid, core Color
 	seed             int
+	sector           []float32
 }
 
 func (f *fireauraLayer) Prepare(c *Context, p Params, rng *RNG) error {
 	f.p = p
 	f.color, f.mid, f.core = c.Color(p.S("color")), c.Color(p.S("mid")), c.Color(p.S("core"))
 	f.seed = int(rng.Uint32() & 0xffff)
+	f.sector = auraSector(c, p.F("angle"), p.F("arc"))
 	return nil
+}
+
+// auraSector returns a smooth angular mask; nil means all directions.  The
+// angle is measured from +x, with 90 pointing up on screen.
+func auraSector(c *Context, angle, arc float64) []float32 {
+	if angle < 0 || arc >= 360 {
+		return nil
+	}
+	cx, cy := centerOf(c)
+	half := math.Max(1, arc) / 2
+	feather := math.Min(35, half*0.55)
+	if feather < 1 {
+		feather = 1
+	}
+	out := make([]float32, c.W*c.H)
+	for y := 0; y < c.H; y++ {
+		for x := 0; x < c.W; x++ {
+			a := math.Atan2(-(float64(y)-cy), float64(x)-cx) * 180 / math.Pi
+			d := math.Abs(math.Mod(a-angle+540, 360) - 180)
+			w := 1.0
+			if d > half-feather {
+				w = 1 - smoothstep01((d-(half-feather))/feather)
+			}
+			out[y*c.W+x] = float32(w)
+		}
+	}
+	return out
 }
 
 // field is the flame base of the live frame: 1 at the edge, 0 at the flame's
@@ -500,6 +531,9 @@ func (f *fireauraLayer) field(c *Context, frame *Frame, i int) ([]int32, []float
 			b = inner * math.Exp(-x*x)
 		} else {
 			b = 1 - float64(U[j])/spread
+		}
+		if f.sector != nil {
+			b *= float64(f.sector[j])
 		}
 		if b <= 0.005 {
 			continue
