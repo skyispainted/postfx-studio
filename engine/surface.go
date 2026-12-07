@@ -28,17 +28,35 @@ func (s *Surface) LuminanceAt(k int) float64 {
 	return float64(s.R[k])*0.2126 + float64(s.G[k])*0.7152 + float64(s.B[k])*0.0722
 }
 
-// Working is what a layer sees for one frame.
+// Working is what a layer sees for one frame.  Back and Front are the light
+// accumulated below and above the artwork; L is the side the current layer
+// should write to.
 type Working struct {
-	Base  *Surface
-	L     *Light // nil until a light effect needs it
-	W, H  int
-	Scale float64 // track envelope of the layer about to render
+	Base        *Surface
+	Back, Front *Light
+	L           *Light // nil until a light effect needs it
+	W, H        int
+	Scale       float64 // track envelope of the layer about to render
+	front       bool
+}
+
+// SetSide switches between the light below the artwork (front=false) and the
+// light above it (front=true).  The artwork layer itself is the boundary.
+func (w *Working) SetSide(front bool) {
+	if w.front != front {
+		w.L = nil
+	}
+	w.front = front
 }
 
 func (w *Working) Light() *Light {
 	if w.L == nil {
 		w.L = &Light{W: w.W, H: w.H, V: make([]float32, 3*w.W*w.H)}
+		if w.front {
+			w.Front = w.L
+		} else {
+			w.Back = w.L
+		}
 	}
 	if w.Scale == 0 {
 		w.Scale = 1

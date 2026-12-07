@@ -167,6 +167,50 @@ func TestLayerRNGIndependent(t *testing.T) {
 	}
 }
 
+func TestBaseLayerOrdering(t *testing.T) {
+	s := synthSeq(120, 60, 4)
+	mk := func(baseFirst bool) *Preset {
+		layers := []LayerSpec{
+			{ID: "flash", Type: "flash", Params: map[string]any{"strength": 1, "phase": 0, "width": 1}},
+			{ID: "base", Type: "base", Params: map[string]any{}},
+		}
+		if baseFirst {
+			layers[0], layers[1] = layers[1], layers[0]
+		}
+		return &Preset{Name: "base-order", Seed: 1, RNG: "layer", Layers: layers}
+	}
+	a, err := NewRenderer(s, mk(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewRenderer(s, mk(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := 4 * (30*120 + 60)
+	under, over := a.Frame(0), b.Frame(0)
+	if under[k] == over[k] && under[k+1] == over[k+1] && under[k+2] == over[k+2] {
+		t.Fatalf("base order did not change the composite: %v %v", under[k:k+3], over[k:k+3])
+	}
+}
+
+func TestBaseFrameRange(t *testing.T) {
+	s := synthSeq(40, 20, 8)
+	p := &Preset{Name: "range", Seed: 1, Layers: []LayerSpec{
+		{ID: "base", Type: "base", Track: &Track{Start: 2, End: 5}, Params: map[string]any{}},
+	}}
+	if start, end := p.FrameRange(8); start != 2 || end != 5 {
+		t.Fatalf("range = %d..%d, want 2..5", start, end)
+	}
+	if _, err := NewRenderer(s, p); err != nil {
+		t.Fatal(err)
+	}
+	old := &Preset{Name: "old", Seed: 1}
+	if start, end := old.FrameRange(8); start != 0 || end != 7 {
+		t.Fatalf("old preset range = %d..%d", start, end)
+	}
+}
+
 func TestBuiltinsValid(t *testing.T) {
 	if n := len(Builtins()); n != 18 {
 		t.Fatalf("%d built-ins", n)

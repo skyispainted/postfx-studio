@@ -202,6 +202,7 @@ func cmdRender(args []string) error {
 	}
 	written := make([]string, seq.N)
 	errs := make([]error, seq.N)
+	start, end := p.FrameRange(seq.N)
 	var wg sync.WaitGroup
 	jobs := make(chan int)
 	for w := 0; w < runtime.NumCPU(); w++ {
@@ -215,18 +216,18 @@ func cmdRender(args []string) error {
 			}
 		}()
 	}
-	for i := 0; i < seq.N; i++ {
+	for i := start; i <= end; i++ {
 		jobs <- i
 	}
 	close(jobs)
 	wg.Wait()
-	for _, e := range errs {
-		if e != nil {
-			return e
+	for i := start; i <= end; i++ {
+		if errs[i] != nil {
+			return errs[i]
 		}
 	}
-	for _, w := range written {
-		fmt.Println(w)
+	for i := start; i <= end; i++ {
+		fmt.Println(written[i])
 	}
 	return nil
 }

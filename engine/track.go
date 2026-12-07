@@ -56,3 +56,22 @@ func (l LayerSpec) TrackInfo(N int) (start, end, fadeIn, fadeOut int) {
 	end = max(0, min(N-1, l.Track.End))
 	return start, end, max(0, l.Track.FadeIn), max(0, l.Track.FadeOut)
 }
+
+// FrameRange is the export/preview range defined by the base layer's track.
+// Presets without a base layer keep the whole sequence.
+func (p *Preset) FrameRange(N int) (start, end int) {
+	if N <= 0 {
+		return 0, 0
+	}
+	for _, l := range p.Layers {
+		if l.Type != "base" {
+			continue
+		}
+		start, end, _, _ = l.TrackInfo(N)
+		if start > end {
+			return 0, N - 1
+		}
+		return start, end
+	}
+	return 0, N - 1
+}

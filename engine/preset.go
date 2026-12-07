@@ -73,8 +73,31 @@ func (p *Preset) Validate() error {
 		}
 	}
 	seen := map[string]bool{}
+	baseCount := 0
 	for i := range p.Layers {
 		l := &p.Layers[i]
+		if l.Type == "base" {
+			baseCount++
+			if baseCount > 1 {
+				return fmt.Errorf("预设只能有一个本体图层")
+			}
+			if l.ID == "" {
+				return fmt.Errorf("第 %d 个图层缺少 id", i+1)
+			}
+			if seen[l.ID] {
+				return fmt.Errorf("图层 id %q 重复", l.ID)
+			}
+			seen[l.ID] = true
+			if l.Track != nil {
+				if l.Track.Start < 0 || l.Track.End < 0 || l.Track.FadeIn < 0 || l.Track.FadeOut < 0 {
+					return fmt.Errorf("图层 %s: 轨道帧数不能为负", l.ID)
+				}
+				if l.Track.Start > l.Track.End {
+					return fmt.Errorf("本体图层 %s: 首帧不能晚于尾帧", l.ID)
+				}
+			}
+			continue
+		}
 		t, err := checkType(l.Type)
 		if err != nil {
 			return err
@@ -150,6 +173,7 @@ func Builtin(name string) *Preset {
 type prepared struct {
 	spec  LayerSpec
 	on    bool
+	base  bool
 	layer Layer
 	recol Recolor
 }
@@ -157,11 +181,12 @@ type prepared struct {
 // Renderer renders frames of one sequence with one preset.  Frame is
 // stateless, so frames can be rendered in any order.
 type Renderer struct {
-	Seq    *Sequence
-	Preset *Preset
-	ctx    *Context
-	layers []prepared
-	edge   []float32
+	Seq     *Sequence
+	Preset  *Preset
+	ctx     *Context
+	layers  []prepared
+	edge    []float32
+	hasBase bool
 }
 
 const maxLayerSeed = 1_000_000_000
@@ -185,6 +210,11 @@ func NewRenderer(seq *Sequence, p *Preset) (*Renderer, error) {
 	r := &Renderer{Seq: seq, Preset: p, ctx: c, edge: edgeFade(seq.W, seq.H, p.EdgeMargin())}
 	shared := NewRNG(uint64(p.Seed))
 	for _, spec := range p.Layers {
+		if spec.Type == "base" {
+			r.hasBase = true
+			r.layers = append(r.layers, prepared{spec: spec, on: spec.On(), base: true})
+			continue
+		}
 		t, _ := checkType(spec.Type)
 		params, _ := fill(t.Params, spec.Params)
 		rng := shared
@@ -233,10 +263,24 @@ func (r *Renderer) frameAt(i int, t float64) []uint8 {
 	W, H := s.W, s.H
 	f := s.Frame(i)
 	base := &Surface{R: f.R, G: f.G, B: f.B, A: f.A, Lum: f.Lum}
-	var light *Light
 
+	// The artwork is a layer too.  Light before it accumulates behind the
+	// artwork, light after it in front.  Presets without a base layer keep the
+	// old behaviour: the artwork is at the bottom.
 	w := &Working{Base: base, W: W, H: H}
+	baseSeen := !r.hasBase
+	baseEnv := 1.0
+	w.SetSide(baseSeen)
 	for _, l := range r.layers {
+		if l.base {
+			baseSeen = true
+			baseEnv = 0
+			if l.on {
+				baseEnv = l.spec.trackEnv(i, s.N)
+			}
+			w.SetSide(true)
+			continue
+		}
 		if !l.on {
 			continue
 		}
@@ -244,6 +288,7 @@ func (r *Renderer) frameAt(i int, t float64) []uint8 {
 		if env <= 0 {
 			continue
 		}
+		w.SetSide(baseSeen)
 		if l.recol != nil {
 			var before *Surface
 			if env < 1 {
@@ -261,40 +306,29 @@ func (r *Renderer) frameAt(i int, t float64) []uint8 {
 		w.Scale = env
 		l.layer.Render(r.ctx, f, i, t, w)
 	}
-	light = w.L
+	back, front := w.Back, w.Front
 
 	out := make([]uint8, 4*W*H)
 	for k := 0; k < W*H; k++ {
 		e := r.edge[k]
-		var l0, l1, l2 float32
-		if light != nil {
-			l0, l1, l2 = max(0, light.V[3*k])*e, max(0, light.V[3*k+1])*e, max(0, light.V[3*k+2])*e
+		var b0, b1, b2, f0, f1, f2 float32
+		if back != nil {
+			b0, b1, b2 = max(0, back.V[3*k])*e, max(0, back.V[3*k+1])*e, max(0, back.V[3*k+2])*e
 		}
-		a := base.A[k]
-		la := min(1, max(l0, l1, l2))
-		A := a + (1-a)*la
-		A = max(A, a)
-		for c := 0; c < 3; c++ {
-			var rgb float32
-			switch c {
-			case 0:
-				rgb = base.R[k]
-			case 1:
-				rgb = base.G[k]
-			default:
-				rgb = base.B[k]
-			}
-			ls := l0
-			if c == 1 {
-				ls = l1
-			} else if c == 2 {
-				ls = l2
-			}
-			var o float32
-			if A > float32(1e-4) {
-				o = (rgb*a + ls) / A
-			}
-			out[4*k+c] = to8(o)
+		if front != nil {
+			f0, f1, f2 = max(0, front.V[3*k])*e, max(0, front.V[3*k+1])*e, max(0, front.V[3*k+2])*e
+		}
+		lb := min(float32(1), max(b0, max(b1, b2)))
+		a := base.A[k] * float32(baseEnv)
+		// art over the back light
+		A := lb + a*(1-lb)
+		p0, p1, p2 := b0+base.R[k]*a*(1-lb), b1+base.G[k]*a*(1-lb), b2+base.B[k]*a*(1-lb)
+		// front light over that
+		lf := min(float32(1), max(f0, max(f1, f2)))
+		A = A + (1-A)*lf
+		p0, p1, p2 = p0+f0, p1+f1, p2+f2
+		if A > 1e-4 {
+			out[4*k], out[4*k+1], out[4*k+2] = to8(p0/A), to8(p1/A), to8(p2/A)
 		}
 		out[4*k+3] = to8(A)
 	}
