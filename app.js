@@ -226,6 +226,54 @@ function presetByKey(key) {
   return null;
 }
 
+function isBase(l) { return l && l.type === "base"; }
+
+// The artwork is always present as the "base" layer.  Old presets get it
+// inserted at the bottom so their effect order is unchanged.
+function ensureBase(p) {
+  if (!p || !Array.isArray(p.layers)) return;
+  const base = p.layers.find(isBase);
+  if (base) {
+    p.layers = p.layers.filter((l) => l === base || !isBase(l));
+    return;
+  }
+  p.layers.unshift({ id: "base", type: "base", name: "本体", enabled: true, params: {} });
+}
+
+function baseLayer(p = state.preset) {
+  return p && p.layers ? p.layers.find(isBase) : null;
+}
+
+function loopRange() {
+  const n = state.seq ? state.seq.n : 0;
+  if (!n) return { start: 0, end: 0 };
+  const b = baseLayer();
+  if (!b) return { start: 0, end: n - 1 };
+  const t = trackDefaults(b);
+  return { start: Math.min(t.start, t.end), end: Math.max(t.start, t.end) };
+}
+
+function rangeIndices(r) {
+  const out = [];
+  for (let i = r.start; i <= r.end; i++) out.push(i);
+  return out;
+}
+
+function applyLoopRange() {
+  if (!state.seq) return;
+  const r = loopRange();
+  const slider = $("frameSlider");
+  if (slider) {
+    slider.min = r.start;
+    slider.max = r.end;
+  }
+  if (state.cur < r.start || state.cur > r.end) {
+    state.cur = r.start;
+    draw();
+  }
+  updateSeqInfo();
+}
+
 function usePreset(key) {
   let p;
   if (key === "new") {
@@ -236,15 +284,18 @@ function usePreset(key) {
     if (!p) return;
     p = clone(p);
   }
+  ensureBase(p);
   state.preset = p;
   state.key = key;
-  state.selected = p.layers.length ? p.layers[0].id : "__preset";
+  const first = p.layers.find((l) => !isBase(l));
+  state.selected = first ? first.id : p.layers[0].id;
   setDirty(key === null);
   if (key) { prefs.preset = key; savePrefs(); }
   refreshPresetSelect();
   renderLayerList();
   renderParams();
   renderTimeline();
+  applyLoopRange();
   bump(false);
 }
 
@@ -323,6 +374,7 @@ async function connectPresetDir(handle, interactive) {
 // ---- layer list ---------------------------------------------------------------
 
 function layerLabel(l) {
+  if (isBase(l)) return l.name || "本体";
   const t = typeOf(l.type);
   return l.name || (t ? t.label : l.type) + (l.id !== l.type ? " " + l.id.replace(l.type, "") : "");
 }
@@ -359,10 +411,11 @@ function renderLayerList() {
       onchange: () => { l.enabled = cb.checked; changed(true); } });
     li.append(el("span", { class: "grip", textContent: "⋮⋮" }), cb,
       el("span", { class: "lname", textContent: layerLabel(l) }),
-      el("span", { class: "ltype", textContent: l.track ? trackText(l) : l.type, title: trackText(l) }),
-      el("button", { class: "del", textContent: "✕", title: "删除图层",
+      el("span", { class: "ltype", textContent: (isBase(l) || l.track) ? trackText(l) : l.type, title: trackText(l) }),
+      el("button", { class: "del", textContent: "✕", title: "删除图层", hidden: isBase(l),
         onclick: (e) => {
           e.stopPropagation();
+          if (isBase(l)) return;
           p.layers.splice(idx, 1);
           if (state.selected === l.id) state.selected = "__preset";
           changed(true);
@@ -405,10 +458,16 @@ function setTrack(l, patch, rebuild) {
   const len = trackLength(t.start, t.end, n);
   t.fadeIn = Math.max(0, Math.min(len - 1, Math.round(t.fadeIn || 0)));
   t.fadeOut = Math.max(0, Math.min(len - 1, Math.round(t.fadeOut || 0)));
+  if (isBase(l)) {
+    // The base layer defines the preview/export range; it may not wrap.
+    if (t.end < t.start) t.end = t.start;
+    t.fadeIn = 0;
+    t.fadeOut = 0;
+  }
   if (t.start === 0 && t.end === n - 1 && !t.fadeIn && !t.fadeOut) delete l.track;
   else l.track = t;
   if (rebuild) changed(true);
-  else { changed(false); renderLayerList(); renderTimeline(); }
+  else { changed(false); renderLayerList(); renderTimeline(); applyLoopRange(); }
 }
 
 function trackText(l) {
@@ -451,9 +510,10 @@ function renderTimeline() {
       onclick: (e) => e.stopPropagation(),
       onchange: () => { l.enabled = cb.checked; changed(true); } });
     const name = el("span", { className: "tl-name", textContent: layerLabel(l), title: `${l.type}\n${trackText(l)}` });
-    const del = el("button", { className: "tl-del", textContent: "✕", title: "删除图层",
+    const del = el("button", { className: "tl-del", textContent: "✕", title: "删除图层", hidden: isBase(l),
       onclick: (e) => {
         e.stopPropagation();
+        if (isBase(l)) return;
         state.preset.layers.splice(idx, 1);
         if (state.selected === l.id) state.selected = "__preset";
         changed(true);
@@ -469,13 +529,13 @@ function renderTimeline() {
         title: `${layerLabel(l)}\n${wrap ? "跨接缝：" : ""}${a + 1}-${b + 1} 帧` });
       if (!wrap) {
         const len = b - a;
-        if (t.fadeIn > 0) block.append(el("i", { className: "tl-fade in", style: `width:${len ? Math.min(100, t.fadeIn / len * 100) : 0}%` }));
-        if (t.fadeOut > 0) block.append(el("i", { className: "tl-fade out", style: `width:${len ? Math.min(100, t.fadeOut / len * 100) : 0}%` }));
+        if (!isBase(l) && t.fadeIn > 0) block.append(el("i", { className: "tl-fade in", style: `width:${len ? Math.min(100, t.fadeIn / len * 100) : 0}%` }));
+        if (!isBase(l) && t.fadeOut > 0) block.append(el("i", { className: "tl-fade out", style: `width:${len ? Math.min(100, t.fadeOut / len * 100) : 0}%` }));
         block.append(
           el("div", { className: "tl-handle start", title: "拖动入点", onmousedown: (e) => dragTrack(e, l, "start", lane, t) }),
           el("div", { className: "tl-handle end", title: "拖动出点", onmousedown: (e) => dragTrack(e, l, "end", lane, t) }));
-        if (t.fadeIn > 0) block.append(el("div", { className: "tl-fade-mark", style: `left:${t.fadeIn / Math.max(1, len) * 100}%`, title: "拖动淡入", onmousedown: (e) => dragTrack(e, l, "fadeIn", lane, t) }));
-        if (t.fadeOut > 0) block.append(el("div", { className: "tl-fade-mark", style: `left:${(len - t.fadeOut) / Math.max(1, len) * 100}%`, title: "拖动淡出", onmousedown: (e) => dragTrack(e, l, "fadeOut", lane, t) }));
+        if (!isBase(l) && t.fadeIn > 0) block.append(el("div", { className: "tl-fade-mark", style: `left:${t.fadeIn / Math.max(1, len) * 100}%`, title: "拖动淡入", onmousedown: (e) => dragTrack(e, l, "fadeIn", lane, t) }));
+        if (!isBase(l) && t.fadeOut > 0) block.append(el("div", { className: "tl-fade-mark", style: `left:${(len - t.fadeOut) / Math.max(1, len) * 100}%`, title: "拖动淡出", onmousedown: (e) => dragTrack(e, l, "fadeOut", lane, t) }));
       }
       block.addEventListener("mousedown", (e) => {
         if (e.button !== 0 || e.target.classList.contains("tl-handle") || e.target.classList.contains("tl-fade-mark")) return;
@@ -529,7 +589,13 @@ function dragTrack(e, l, mode, lane, original, rect0) {
     else if (mode === "move") {
       const ns = Math.max(0, Math.min(n - 1, f - grab));
       patch.start = ns;
-      patch.end = (ns + length0 - 1) % n;
+      if (isBase(l)) {
+        const end = Math.min(n - 1, ns + length0 - 1);
+        patch.start = Math.max(0, end - length0 + 1);
+        patch.end = end;
+      } else {
+        patch.end = (ns + length0 - 1) % n;
+      }
     }
     setTrack(l, patch, false);
     renderTimeline();
@@ -675,15 +741,29 @@ function renderParams() {
   }
   const l = p.layers.find((x) => x.id === state.selected);
   if (!l) { state.selected = "__preset"; renderParams(); return; }
-  const t = typeOf(l.type);
-  $("paramTitle").textContent = layerLabel(l) + "（" + l.type + "）";
+  const t = isBase(l) ? { label: "本体", help: "原始序列图层。拖动它改变与特效的前后层级；入点/出点同时决定循环预览和导出的帧范围。", params: [] } : typeOf(l.type);
+  $("paramTitle").textContent = isBase(l) ? "本体" : layerLabel(l) + "（" + l.type + "）";
   $("paramHelp").textContent = t.help || "";
   const nameIn = el("input", { type: "text", value: l.name || "", placeholder: t.label });
   nameIn.addEventListener("change", () => { l.name = nameIn.value.trim() || undefined; changed(false); renderLayerList(); });
   box.append(el("div", { class: "row wide" }, el("label", { textContent: "显示名" }), nameIn));
 
-  // timeline track: frame numbers are shown 1-based, stored 0-based
+  // The base layer defines the loop/export range.
   const N = state.seq ? state.seq.n : 100;
+  if (isBase(l)) {
+    const tr = trackDefaults(l);
+    box.append(el("div", { className: "panel-title small", textContent: "范围（帧）" }));
+    box.append(el("div", { class: "row wide" }, el("span"), el("div", { class: "help", textContent: "预览会在这个范围内循环，导出也只写这个范围。拖动时间线上的本体块可调整。" })));
+    box.append(...numberRow("入点", { type: "int", min: 1, max: N, step: 1, default: 1 }, tr.start + 1,
+      (v) => setTrack(l, { start: Math.round(v) - 1 }, false), "从这个帧开始循环和导出"));
+    box.append(...numberRow("出点", { type: "int", min: 1, max: N, step: 1, default: N }, tr.end + 1,
+      (v) => setTrack(l, { end: Math.round(v) - 1 }, false), "到这个帧结束循环和导出（包含）"));
+    box.append(el("div", { class: "row wide" }, el("span"),
+      el("button", { textContent: "恢复整段", title: "恢复为整段序列", onclick: () => { delete l.track; changed(true); } })));
+    return;
+  }
+
+  // timeline track: frame numbers are shown 1-based, stored 0-based
   const tr = trackDefaults(l);
   const len = trackLength(tr.start, tr.end, N);
   box.append(el("div", { className: "panel-title small", textContent: "轨道（帧）" }));
@@ -731,6 +811,7 @@ function changed(relist) {
   setDirty(true);
   if (relist) { renderLayerList(); renderParams(); }
   renderTimeline();
+  applyLoopRange();
   if (!bumpQueued) {
     bumpQueued = true;
     requestAnimationFrame(() => { bumpQueued = false; bump(true); });
@@ -760,8 +841,10 @@ function nextJob() {
       }
     }
   }
-  for (let k = 0; k < seq.n; k++) {
-    const i = (state.cur + k) % seq.n;
+  const range = loopRange();
+  const count = range.end - range.start + 1;
+  for (let k = 0; k < count; k++) {
+    const i = range.start + ((state.cur - range.start + k) % count);
     const f = state.frames[i];
     if ((f && f.ver === state.ver) || state.inflight.get(i) === state.ver) continue;
     const ver = state.ver;
@@ -806,14 +889,16 @@ function pump() {
 function progress() {
   const seq = state.seq;
   if (!seq) return;
-  const ok = state.frames.filter((f) => f && f.ver === state.ver).length;
-  if (state.mode === "fx" && ok < seq.n && !state.lastError) Activity.set("render", `渲染特效预览 ${ok}/${seq.n}`, ok / seq.n);
+  const ids = rangeIndices(loopRange());
+  const total = ids.length;
+  const ok = ids.reduce((n, i) => n + (state.frames[i] && state.frames[i].ver === state.ver ? 1 : 0), 0);
+  if (state.mode === "fx" && ok < total && !state.lastError) Activity.set("render", `渲染特效预览 ${ok}/${total}`, ok / total);
   else Activity.done("render");
   if (state.exporting) return;
-  if (ok === seq.n) state.lastError = "";
+  if (ok === total) state.lastError = "";
   if (state.lastError) return;
-  setStatus(ok === seq.n ? `就绪 · ${seq.n} 帧 · 约 ${state.msAvg.toFixed(0)} ms/帧`
-    : `渲染中 ${ok}/${seq.n}`);
+  setStatus(ok === total ? `就绪 · ${seq.n} 帧 · 约 ${state.msAvg.toFixed(0)} ms/帧`
+    : `渲染中 ${ok}/${total}`);
 }
 
 const canvas = $("view");
@@ -838,7 +923,9 @@ function tick(now) {
   const dt = 1000 / Math.max(1, Number($("fps").value) || 15);
   if (now - state.lastTick < dt) return;
   state.lastTick = now - Math.min((now - state.lastTick) - dt, dt);
-  state.cur = (state.cur + 1) % seq.n;
+  const r = loopRange();
+  if (state.cur < r.start || state.cur > r.end) state.cur = r.start;
+  state.cur = state.cur >= r.end ? r.start : state.cur + 1;
   draw();
 }
 
@@ -964,6 +1051,7 @@ async function loadSeq(seq) {
   applyView();
   renderTimeline();
   if (state.selected === "__preset") renderParams();
+  applyLoopRange();
   bump();
 }
 
@@ -998,25 +1086,27 @@ async function pickDir() {
 // ---- export -------------------------------------------------------------------------
 
 // Run one job per frame at high priority; resolves with the result buffers.
-function collect(kind, extra, label) {
+function collect(kind, extra, label, range = null) {
   const seq = state.seq;
+  const ids = range ? rangeIndices(range) : Array.from({ length: seq.n }, (_, i) => i);
+  const total = ids.length;
   const out = new Array(seq.n);
   let done = 0;
   return new Promise((resolve, reject) => {
-    for (let i = 0; i < seq.n; i++) {
+    for (const i of ids) {
       state.urgentQ.push({
         kind, i, ...extra,
         done: (d) => {
           out[i] = d.buf;
           done++;
-          Activity.set("job", `${label} ${done}/${seq.n}`, done / seq.n, { prio: 10 });
-          setStatus(`${label} ${done}/${seq.n}`);
-          if (done === seq.n) { Activity.done("job"); resolve(out); }
+          Activity.set("job", `${label} ${done}/${total}`, done / total, { prio: 10 });
+          setStatus(`${label} ${done}/${total}`);
+          if (done === total) { Activity.done("job"); resolve(out); }
         },
         fail: (err) => { state.urgentQ.length = 0; Activity.done("job"); reject(err); },
       });
     }
-    Activity.set("job", `${label} 0/${seq.n}`, 0, { prio: 10 });
+    Activity.set("job", `${label} 0/${total}`, 0, { prio: 10 });
     pump();
   });
 }
@@ -1066,8 +1156,9 @@ async function exportFrames() {
   const dirName = "postfx_" + safeName(state.preset.name);
   setBusy("导出特效帧");
   try {
-    const bufs = await collect("png", { ver: "export" + Date.now(), json: JSON.stringify(state.preset) }, "导出");
-    const files = seq.names.map((n, i) => ({ name: n, data: new Uint8Array(bufs[i]) }));
+    const range = loopRange();
+    const bufs = await collect("png", { ver: "export" + Date.now(), json: JSON.stringify(state.preset) }, "导出", range);
+    const files = rangeIndices(range).map((i) => ({ name: seq.names[i], data: new Uint8Array(bufs[i]) }));
     files.push({ name: "_preset.json", data: new TextEncoder().encode(JSON.stringify(state.preset, null, 2) + "\n") });
     if (await saveSet(dirName, files)) state.dirtyVideo = false;
   } catch (e) {
@@ -1084,6 +1175,8 @@ function updateSeqInfo() {
   const tags = [];
   if (seq.video) tags.push(`视频 ${seq.fps ? seq.fps.toFixed(2).replace(/\.?0+$/, "") + " fps" : ""}`.trim());
   if (state.matte && state.matte.applied) tags.push("已抠图");
+  const r = loopRange();
+  if (r.start !== 0 || r.end !== seq.n - 1) tags.push(`范围 ${r.start + 1}-${r.end + 1}`);
   if (!seq.dir) tags.push("导出为 zip");
   $("seqInfo").textContent = `${seq.name} · ${seq.w}×${seq.h} · ${seq.n} 帧${tags.length ? " · " + tags.join(" · ") : ""}`;
   $("seqInfo").title = seq.names.join("\n");
